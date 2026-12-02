@@ -67,7 +67,9 @@ subject to the narrow acceptance above. See [PARQUET-080-VALIDATION.md](PARQUET-
 for the graph/output evidence and consumer migration limits. Consumer lockfiles are resolved
 independently; historical 0.13/7.x commands below do not describe this candidate's graph.
 
-### Historical Zstandard security update and consumer lockfiles
+### Zstandard security update and consumer lockfiles
+
+Historical context for the 0.7.0 update; the current 0.8.0 graph is described above.
 
 The 0.7.0 workspace lockfile selected `zstd 0.13.4` and `zstd-safe 7.4.0`, fixing
 `RUSTSEC-2026-0391` and `RUSTSEC-2026-0395` through `RUSTSEC-2026-0406`. The
