@@ -30,7 +30,10 @@ are recorded separately where available.
 - Parquet `created_by` changes from `tablekit 0.6.0` to `tablekit 0.8.0`. Types, missing
   values, float semantics and supported options remain the contract; CSV is unchanged.
   [Validation and output comparison](docs/PARQUET-080-VALIDATION.md) records actual byte
-  differences without replacing expected files.
+  differences without replacing expected files. Repeated U64 decimals can now use dictionary
+  encoding. Floating column order metadata becomes `IEEE_754_TOTAL_ORDER`; PyArrow 26.0.1
+  readback preserved values but no longer exposed those columns' min/max statistics. Query
+  pruning/performance on database engines has not been validated.
 - Consumers need Rust 1.88, consistent tablekit crate revisions, independent lockfile
   updates and matching direct Parquet readback dependencies. This repository's lockfile
   does not constrain consumers. No consumer pins are changed by this candidate.

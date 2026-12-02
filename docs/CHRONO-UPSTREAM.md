@@ -31,7 +31,8 @@ resolved graph confirms its absence. New Chrono vulnerabilities require separate
   60.2.0 feature or a verified 59.x backport.
 - [Issue 9183](https://github.com/apache/arrow-rs/issues/9183) tracks the broader Arrow/Jiff
   migration. [PR 11482](https://github.com/apache/arrow-rs/pull/11482) concerns the timezone
-  engine. Neither is a substitute for checking the final dependency graph: optional Arrow
+  engine and merged on 2026-11-25; it is also newer than the published 60.2.0 crate.
+  Neither is a substitute for checking the final dependency graph: optional Arrow
   features can still bring Chrono through Arrow even after Parquet's own requirement goes.
 
 Adding Jiff to tablekit, or renaming a Cargo dependency to `chrono`, cannot implement

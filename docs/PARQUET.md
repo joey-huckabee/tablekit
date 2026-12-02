@@ -98,3 +98,10 @@ mappings and compression options above are retained. `created_by` is now `tablek
 (the Parquet writer crate version), replacing `tablekit 0.6.0`. Compression implementations
 can change encoded bytes without changing values; byte differences and independent readback
 are recorded in [PARQUET-080-VALIDATION.md](PARQUET-080-VALIDATION.md). CSV output is unchanged.
+
+Parquet 60.2.0 may dictionary-encode repeated U64 decimal values when dictionaries are
+on. Its floating-column metadata uses `IEEE_754_TOTAL_ORDER`; older readers may ignore
+min/max statistics for an unfamiliar order while still reading the values. In the synthetic
+comparison, PyArrow 26.0.1 read every value but did not expose floating min/max statistics
+that it exposed for the 59.3.0 files. This is a reader/statistics compatibility caveat, not
+an assertion of unchanged physical files or database query performance.
