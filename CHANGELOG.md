@@ -12,6 +12,36 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+## [0.8.0] - Unreleased candidate (prepared 2026-12-02)
+
+### Changed
+
+- Require Rust 1.88 across the workspace; Linux MSRV CI now uses 1.88.0.
+- Advance only `tablekit-parquet` to 0.8.0 and pin upstream Parquet 60.2.0 without Arrow.
+  Model/tablekit remains 0.6.0, CSV 0.7.1 and profile 0.6.1. The only external lockfile
+  version changes are Parquet and its required Zstandard chain: zstd 0.14.5,
+  zstd-safe 8.4.0, zstd-sys 2.2.0+zstd.1.6.0.
+- Parquet fixes `RUSTSEC-2026-0595`. The repository owner accepted only the transitive
+  Chrono unmaintained advisory `RUSTSEC-2026-0543` on 2026-12-02; every other advisory
+  and source check remains enabled. Rationale/revisit trigger: [upstream brief](docs/CHRONO-UPSTREAM.md).
+
+### Format and migration
+
+- Parquet `created_by` changes from `tablekit 0.6.0` to `tablekit 0.8.0`. Types, missing
+  values, float semantics and supported options remain the contract; CSV is unchanged.
+  [Validation and output comparison](docs/PARQUET-080-VALIDATION.md) records actual byte
+  differences without replacing expected files.
+- Consumers need Rust 1.88, consistent tablekit crate revisions, independent lockfile
+  updates and matching direct Parquet readback dependencies. This repository's lockfile
+  does not constrain consumers. No consumer pins are changed by this candidate.
+
+### Tests
+
+- Preserve the PR24 regression commit and its eight source-error cases: CSV and Parquet
+  cancellation before/after a batch, absent/existing targets, custom error propagation
+  and removal of temporary files. Add an invented all-type compatibility fixture exporter.
+
+
 ## [0.7.1] - 2026-11-08
 
 ### Added

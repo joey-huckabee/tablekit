@@ -90,3 +90,11 @@ coercions. Selecting a codec does not establish acceptance by a particular clust
 
 Adding `data_page_bytes` and `write_batch_rows` extends the Rust options struct; callers
 that construct every field should add them or use `..ParquetOptions::default()`.
+
+## 0.8.0 dependency migration
+
+The 0.8.0 release candidate uses Parquet 60.2.0 and requires Rust 1.88. The model, column
+mappings and compression options above are retained. `created_by` is now `tablekit 0.8.0`
+(the Parquet writer crate version), replacing `tablekit 0.6.0`. Compression implementations
+can change encoded bytes without changing values; byte differences and independent readback
+are recorded in [PARQUET-080-VALIDATION.md](PARQUET-080-VALIDATION.md). CSV output is unchanged.

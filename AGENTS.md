@@ -64,7 +64,7 @@ ROADMAP.md               what comes next, and the analysis behind it
 
 ## Rust
 
-- Rust 1.85 or later (edition 2024), 64-bit targets.
+- Rust 1.88 or later (edition 2024), 64-bit targets.
 - **No `unsafe`.** Forbidden workspace-wide.
 - **Libraries do not panic.** They return errors; `unwrap`, `expect`, `panic!` and `todo!`
   are denied by lint outside tests. A table comes from another program; check it.

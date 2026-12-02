@@ -37,7 +37,7 @@ current compatibility restrictions.
 
 ## Crate versions and compatibility
 
-The current workspace uses `tablekit-csv` 0.7.1, model/tablekit and Parquet 0.6.0, and
+The current workspace uses `tablekit-csv` 0.7.1, model/tablekit 0.6.0, Parquet 0.8.0, and
 `tablekit-profile` 0.6.1. Independent crate versioning preserves the Parquet writer's metadata
 when only CSV changes. Since CSV 0.7.0, exhaustive `CsvOptions` literals need `cell_formats`
 or `..CsvOptions::default()`. See [CHANGELOG.md](CHANGELOG.md),
@@ -90,8 +90,8 @@ change that is slower is not merged. CHANGELOG.md records the figures.
 
 ## Build and test
 
-Rust 1.85 or later, on 64-bit targets. GitHub Actions checks stable on Linux and Windows,
-and Rust 1.85.0 on Linux. See [docs/CI.md](docs/CI.md) for the matrix, dependency audit policy
+Rust 1.88 or later, on 64-bit targets. GitHub Actions checks stable on Linux and Windows,
+and Rust 1.88.0 on Linux. See [docs/CI.md](docs/CI.md) for the matrix, dependency audit policy
 and action pins. Run these before pushing:
 
 ```bash
@@ -100,8 +100,8 @@ cargo +stable fmt --all --check
 cargo +stable clippy --locked --workspace --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo +stable doc --locked --workspace --no-deps
 cargo +stable test --locked --workspace --release
-cargo +1.85.0 build --locked --workspace --all-targets
-cargo +1.85.0 test --locked --workspace
+cargo +1.88.0 build --locked --workspace --all-targets
+cargo +1.88.0 test --locked --workspace
 ```
 
 The expected files come from pandas and NumPy themselves. To regenerate them (pandas 3,
