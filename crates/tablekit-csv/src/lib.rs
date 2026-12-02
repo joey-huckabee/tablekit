@@ -277,6 +277,10 @@ impl CsvFormat {
         out.reserve(row.len() * 24 + 2);
         let line_start = out.len();
         for (i, (&value, field)) in row.iter().zip(&self.schema).enumerate() {
+            #[allow(
+                clippy::collapsible_if,
+                reason = "Keep the measured CSV loop unchanged during the dependency/MSRV migration."
+            )]
             if let Some(found) = value.data_type() {
                 if found != field.data_type {
                     out.truncate(line_start);
@@ -304,6 +308,10 @@ impl CsvFormat {
         for (i, ((&value, field), &format)) in
             row.iter().zip(&self.schema).zip(&self.formats).enumerate()
         {
+            #[allow(
+                clippy::collapsible_if,
+                reason = "Keep the measured CSV loop unchanged during the dependency/MSRV migration."
+            )]
             if let Some(found) = value.data_type() {
                 if found != field.data_type {
                     out.truncate(line_start);

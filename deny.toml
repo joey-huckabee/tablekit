@@ -1,13 +1,19 @@
 # Only `cargo deny --locked --workspace check advisories sources` is policy.
 # No license allowlist, duplicate-version ban or blanket crate bans.
 [advisories]
-# Vulnerability and unsound advisories fail. Unmaintained advisories remain
-# visible for review; yanks warn because existing locked builds remain valid.
+# Vulnerability, unsound and unmaintained advisories fail unless specifically accepted.
+# Yanks warn because existing locked builds remain valid.
 db-urls = ["https://github.com/RustSec/advisory-db"]
 yanked = "warn"
 unmaintained = "all"
 unsound = "all"
-ignore = []
+# Accepted by the repository owner on 2026-12-02. Parquet 60.2.0 requires Chrono;
+# tablekit has no direct date/time dependency. This is unmaintained status, not an
+# exemption for a vulnerability. Revisit at the next Parquet update and remove
+# when a supported no-Arrow release drops required Chrono (apache/arrow-rs PR #12345).
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "Owner accepted 2026-12-02: required transitive Chrono in Parquet 60.2.0; revisit next Parquet update and remove once required Chrono is dropped; docs/CHRONO-UPSTREAM.md" },
+]
 
 [sources]
 # All external dependencies currently come from crates.io. A new source needs

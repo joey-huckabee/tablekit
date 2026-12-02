@@ -90,3 +90,18 @@ coercions. Selecting a codec does not establish acceptance by a particular clust
 
 Adding `data_page_bytes` and `write_batch_rows` extends the Rust options struct; callers
 that construct every field should add them or use `..ParquetOptions::default()`.
+
+## 0.8.0 dependency migration
+
+The 0.8.0 release candidate uses Parquet 60.2.0 and requires Rust 1.88. The model, column
+mappings and compression options above are retained. `created_by` is now `tablekit 0.8.0`
+(the Parquet writer crate version), replacing `tablekit 0.6.0`. Compression implementations
+can change encoded bytes without changing values; byte differences and independent readback
+are recorded in [PARQUET-080-VALIDATION.md](PARQUET-080-VALIDATION.md). CSV output is unchanged.
+
+Parquet 60.2.0 may dictionary-encode repeated U64 decimal values when dictionaries are
+on. Its floating-column metadata uses `IEEE_754_TOTAL_ORDER`; older readers may ignore
+min/max statistics for an unfamiliar order while still reading the values. In the synthetic
+comparison, PyArrow 26.0.1 read every value but did not expose floating min/max statistics
+that it exposed for the 59.3.0 files. This is a reader/statistics compatibility caveat, not
+an assertion of unchanged physical files or database query performance.

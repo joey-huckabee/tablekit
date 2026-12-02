@@ -10,7 +10,7 @@ application data or configured credentials.
 |---|---|---|
 | `ubuntu-24.04` (x64) | stable | Formatting; Clippy on every workspace target with warnings denied; workspace docs with warnings denied; release unit, integration, expected-file and documentation tests |
 | `windows-2025` (x64 MSVC) | stable | The same release tests, including documentation examples, CSV bytes and atomic file behavior |
-| `ubuntu-24.04` (x64) | 1.85.0 | Build every workspace target; debug unit, integration, expected-file and documentation tests |
+| `ubuntu-24.04` (x64) | 1.88.0 | Build every workspace target; debug unit, integration, expected-file and documentation tests |
 
 All dependency-resolving commands use `--locked`. Compiler and rustdoc warnings are denied
 in every Rust job. Stable deliberately follows upstream; the job prints the exact compiler
@@ -43,12 +43,14 @@ detects new advisories without rebuilding the Rust matrix; its timeout is ten mi
 
 `cargo-deny` 0.20.2 checks only **advisories and sources** against `deny.toml`:
 
-- RustSec vulnerability and unsound advisories fail the check. Unmaintained advisories
-  and yanked versions are reported for review; they are not blanket crate bans.
+- RustSec vulnerability, unsound and unmaintained advisories fail the check unless an
+  advisory-specific exception is recorded. Yanked versions warn.
 - Only crates.io is approved for external dependencies. New Git or registry sources require
   a reviewed policy change. Workspace path dependencies are allowed.
-- There are no advisory exceptions. Any future exception must name the advisory, explain
-  why it is safe for tablekit and give a review/removal condition beside the entry.
+- The only exception is `RUSTSEC-2026-0543`, accepted by the repository owner on
+  2026-12-02 for required transitive Chrono. Its rationale and removal trigger are in
+  [CHRONO-UPSTREAM.md](CHRONO-UPSTREAM.md) and beside the entry in `deny.toml`.
+  No other security or source gate is relaxed.
 
 License allowlists, duplicate-version bans and a second `cargo-audit` job add no justified
 gate here and are deliberately omitted. A failure from an unavailable advisory database is
@@ -56,9 +58,20 @@ an infrastructure failure, not evidence that dependencies are safe; rerun once i
 Reproduce locally with `cargo deny --locked --workspace check advisories sources` using
 version 0.20.2. This development tool adds no project dependency.
 
+### Parquet 60.2.0 migration
+
+The 0.8.0 candidate uses Rust 1.88, exact Parquet 60.2.0 without Arrow, and the same
+Snappy/gzip/Zstandard feature selection. Its lockfile selects zstd 0.14.5, zstd-safe 8.4.0
+and zstd-sys 2.2.0+zstd.1.6.0. Parquet 60.2.0 fixes `RUSTSEC-2026-0595`; Chrono remains
+subject to the narrow acceptance above. See [PARQUET-080-VALIDATION.md](PARQUET-080-VALIDATION.md)
+for the graph/output evidence and consumer migration limits. Consumer lockfiles are resolved
+independently; historical 0.13/7.x commands below do not describe this candidate's graph.
+
 ### Zstandard security update and consumer lockfiles
 
-The workspace lockfile selects `zstd 0.13.4` and `zstd-safe 7.4.0`, fixing
+Historical context for the 0.7.0 update; the current 0.8.0 graph is described above.
+
+The 0.7.0 workspace lockfile selected `zstd 0.13.4` and `zstd-safe 7.4.0`, fixing
 `RUSTSEC-2026-0391` and `RUSTSEC-2026-0395` through `RUSTSEC-2026-0406`. The
 [zstd advisory](https://rustsec.org/advisories/RUSTSEC-2026-0391.html) and
 [zstd-safe advisory](https://rustsec.org/advisories/RUSTSEC-2026-0395.html) identify these
@@ -67,7 +80,7 @@ commit `965bf9ad083b58e6340d65829d85217b18be9290`; no advisory is ignored.
 
 That security update changed only those two packages and checksums. Parquet remained exactly
 59.3.0; `zstd-sys` remained 2.1.2+zstd.1.5.7 and the enabled features stayed the same. Both updated wrappers declare
-Rust 1.64 support; the workspace still requires and tests Rust 1.85. `zstd 0.13.4` requires
+Rust 1.64 support; that release required and tested Rust 1.85. `zstd 0.13.4` requires
 `zstd-safe >=7.4.0, <8`, so updating the former also raises the latter's minimum.
 
 **This lockfile does not constrain consumers.** Cargo resolves Git/path libraries using the

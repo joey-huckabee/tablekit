@@ -5,7 +5,7 @@ members = ["crates/tablekit", "crates/tablekit-csv", "crates/tablekit-parquet", 
 [workspace.package]
 version = "0.6.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "UNLICENSED"
 repository = "https://github.com/joey-huckabee/tablekit"
 publish = false
@@ -20,10 +20,9 @@ tablekit-profile = { path = "crates/tablekit-profile" }
 # version could change digits; the NumPy corpus test must pass before moving it.
 zmij = "=1.0.23"
 itoa = "1.0.18"
-# 59.3.0 (2026-09-01): 60.0.0 needs Rust 1.88, and 59.3.1 was under two weeks old when this
-# was chosen. Exact, so every user resolves the same writer. No Arrow layer: the column
-# writers are used directly. Snappy only, the compression Impala uses by default.
-parquet = { version = "=59.3.0", default-features = false, features = ["snap", "flate2-rust_backend", "zstd"] }
+# Exact writer version, without Arrow. Rust 1.88 is required by Parquet 60.2.0.
+# Snappy, gzip (Rust backend) and Zstandard are the supported compression options.
+parquet = { version = "=60.2.0", default-features = false, features = ["snap", "flate2-rust_backend", "zstd"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
