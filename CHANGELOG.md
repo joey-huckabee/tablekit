@@ -12,6 +12,15 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+### Fixed
+
+- `tablekit-profile` 0.6.2 builds from its package. The bundled profile moves from the
+  repository's `profiles/` into `crates/tablekit-profile/profiles/`: the build script and
+  `BUILTIN_TOML` read it from outside the crate, so any packaged copy (a vendored crate, a
+  Python sdist built over it) failed with "read bundled target profile: NotFound". The
+  profile's content is unchanged and no other crate moves. CI now builds the workspace from
+  nothing but each crate's `cargo package --list` (`.github/scripts/check-packages.py`).
+
 ## [0.8.0] - Unreleased candidate (prepared 2026-12-02)
 
 ### Changed
