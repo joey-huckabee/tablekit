@@ -82,3 +82,7 @@ jobs:
       - name: Test release, including documentation examples
         if: matrix.rust == 'stable'
         run: cargo +stable test --locked --workspace --release
+
+      - name: Build every crate from its package contents
+        if: matrix.os == 'ubuntu-24.04' && matrix.rust == 'stable'
+        run: python3 .github/scripts/check-packages.py

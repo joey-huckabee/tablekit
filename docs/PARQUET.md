@@ -1,8 +1,8 @@
 # Parquet format
 
-The explicit type mapping is supplied by `profiles/cloudera-impala-hive-v1.toml`, shared
-with the SQL generator through tablekit-profile. The bundled profile preserves the contract
-below. See [PROFILES.md](PROFILES.md) for validation, custom profiles and supported coercions.
+The explicit type mapping is supplied by
+`crates/tablekit-profile/profiles/cloudera-impala-hive-v1.toml`, shared with the SQL generator
+through tablekit-profile. The bundled profile preserves the contract below. See [PROFILES.md](PROFILES.md) for validation, custom profiles and supported coercions.
 
 `tablekit-parquet` writes Parquet with explicit physical/logical types and nullability.
 The bundled mappings target Impala/Hive compatibility. Applications should verify their

@@ -6,8 +6,9 @@ physical and logical encodings. A caller's SQL generator can use the same profil
 its declarations consistent with the file schema. Tablekit does not generate SQL statements,
 parse application schemas or infer types from sample values.
 
-The bundled [cloudera-impala-hive-v1.toml](../profiles/cloudera-impala-hive-v1.toml) is a
-compatibility baseline, not certification for a particular cluster release. Validate the
+The bundled
+[cloudera-impala-hive-v1.toml](../crates/tablekit-profile/profiles/cloudera-impala-hive-v1.toml)
+is a compatibility baseline, not certification for a particular cluster release. Validate the
 intended Impala/Hive versions before deployment. Applications own timestamp interpretation
 and unit conversion: a profile cannot establish UTC or reinterpret integer clock values.
 
@@ -22,7 +23,8 @@ use tablekit::{Batch, Column, Values};
 use tablekit_parquet::{ParquetOptions, TargetProfile, write_file_with_profile};
 
 # fn example() -> Result<(), Box<dyn std::error::Error>> {
-let profile = TargetProfile::load("profiles/cloudera-impala-hive-v1.toml".as_ref())?;
+let path = "crates/tablekit-profile/profiles/cloudera-impala-hive-v1.toml";
+let profile = TargetProfile::load(path.as_ref())?;
 let batch = Batch::new(vec![Column::new("ticks", Values::U64(vec![u64::MAX]))])?;
 write_file_with_profile("out.parquet".as_ref(), &batch, &ParquetOptions::default(), &profile)?;
 # Ok(())
