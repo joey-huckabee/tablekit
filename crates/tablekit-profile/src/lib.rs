@@ -128,7 +128,7 @@ struct RawProfile {
     sql: SqlProfile,
 }
 
-const TYPES: [DataType; 12] = [
+const TYPES: [DataType; 13] = [
     DataType::Bool,
     DataType::I8,
     DataType::I16,
@@ -141,6 +141,7 @@ const TYPES: [DataType; 12] = [
     DataType::F32,
     DataType::F64,
     DataType::Text,
+    DataType::TimestampMicrosUtc,
 ];
 
 /// Canonical profile key for a tablekit source type.
@@ -159,6 +160,7 @@ pub fn type_key(data_type: DataType) -> &'static str {
         DataType::F32 => "float32",
         DataType::F64 => "float64",
         DataType::Text => "text",
+        DataType::TimestampMicrosUtc => "timestamp_micros_utc",
     }
 }
 
@@ -267,7 +269,7 @@ impl TargetProfile {
         }
         if self.mappings.len() != TYPES.len() {
             return Err(ProfileError(
-                "mappings must contain exactly the 12 canonical source types".into(),
+                "mappings must contain exactly the 13 canonical source types".into(),
             ));
         }
         for data_type in TYPES {
@@ -368,6 +370,7 @@ fn validate_mapping(source: DataType, m: &TypeMapping) -> Result<(), String> {
         "FLOAT" => ("FLOAT", "NONE"),
         "DOUBLE" => ("DOUBLE", "NONE"),
         "STRING" => ("BYTE_ARRAY", "STRING"),
+        "TIMESTAMP" => ("INT64", "TIMESTAMP(MICROS,true)"),
         other => return Err(format!("unsupported SQL type {other:?}")),
     };
     if m.physical != physical || m.logical != logical {
@@ -383,6 +386,7 @@ fn validate_mapping(source: DataType, m: &TypeMapping) -> Result<(), String> {
         DataType::F32 => m.sql == "FLOAT",
         DataType::F64 => m.sql == "DOUBLE",
         DataType::Text => m.sql == "STRING",
+        DataType::TimestampMicrosUtc => m.sql == "TIMESTAMP",
     };
     if !supported {
         return Err("lossy or unsupported conversion from the source type".into());

@@ -3,13 +3,61 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use tablekit::{Batch, Column, Values};
-use tablekit_parquet::{ParquetOptions, write_file};
+use tablekit_parquet::{ParquetOptions, ParquetWriter, write_file};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let dir = std::env::args_os().nth(1).map(PathBuf::from).ok_or(
         "usage: cargo run -p tablekit-parquet --example compatibility_fixture -- OUTPUT_DIRECTORY",
     )?;
     std::fs::create_dir_all(&dir)?;
+    let batch = boundary_batch()?;
+    tablekit_csv::write_file(
+        &dir.join("table.csv"),
+        &batch,
+        &tablekit_csv::CsvOptions::default(),
+    )?;
+    let empty_dir = dir.join("empty-metadata");
+    std::fs::create_dir_all(&empty_dir)?;
+    for codec in ["none", "snappy", "gzip", "zstd"] {
+        for dictionary in [false, true] {
+            let options = ParquetOptions {
+                compression: codec.parse()?,
+                dictionary,
+                data_page_bytes: 4096,
+                write_batch_rows: 127,
+            };
+            write_file(
+                &dir.join(format!("{codec}-{dictionary}.parquet")),
+                &batch,
+                &options,
+            )?;
+            write_empty_metadata(
+                &empty_dir.join(format!("{codec}-{dictionary}.parquet")),
+                &batch,
+                &options,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn write_empty_metadata(
+    path: &std::path::Path,
+    batch: &Batch,
+    options: &ParquetOptions,
+) -> Result<(), Box<dyn Error>> {
+    let mut writer = ParquetWriter::new_with_metadata(
+        std::fs::File::create(path)?,
+        batch.schema(),
+        options,
+        Vec::new(),
+    )?;
+    writer.write(batch)?;
+    writer.finish()?;
+    Ok(())
+}
+
+fn boundary_batch() -> Result<Batch, tablekit::TableError> {
     let texts = ["", "plain", "comma,quote\"", "line\r\nbreak", "é中😀"];
     let rows = 4096;
     let present: Vec<_> = (0..rows).map(|r| r % 7 != 1).collect();
@@ -45,7 +93,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         f64::INFINITY,
         f64::NEG_INFINITY,
     ];
-    let batch = Batch::new(vec![
+    Batch::new(vec![
         column!("flag", Bool, (0..rows).map(|r| r % 2 == 0).collect()),
         column!("i8", I8, integers!(i8)),
         column!("i16", I16, integers!(i16)),
@@ -78,26 +126,5 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .collect::<Vec<_>>()
                 .into()
         ),
-    ])?;
-    tablekit_csv::write_file(
-        &dir.join("table.csv"),
-        &batch,
-        &tablekit_csv::CsvOptions::default(),
-    )?;
-    for codec in ["none", "snappy", "gzip", "zstd"] {
-        for dictionary in [false, true] {
-            let options = ParquetOptions {
-                compression: codec.parse()?,
-                dictionary,
-                data_page_bytes: 4096,
-                write_batch_rows: 127,
-            };
-            write_file(
-                &dir.join(format!("{codec}-{dictionary}.parquet")),
-                &batch,
-                &options,
-            )?;
-        }
-    }
-    Ok(())
+    ])
 }

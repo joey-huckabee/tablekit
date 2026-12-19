@@ -12,6 +12,25 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+### 0.9.0 candidate — UTC microseconds and Parquet file metadata
+
+- Add `DataType::TimestampMicrosUtc`, `Values::TimestampMicrosUtc(Vec<i64>)` and row
+  `Value::TimestampMicrosUtc(i64)`: already-resolved UTC microseconds with normal null/length
+  validation. Parquet uses INT64/TIMESTAMP(MICROS,true), never INT96. CSV explicitly refuses
+  timestamp schemas before sink/file output. No clock interpretation or calendar dependency.
+- Add `ParquetWriter::new_with_metadata` and `new_with_profile_and_metadata`, accepting
+  ordered UTF-8 string pairs with exact whitespace, empty values and duplicates. Empty pairs
+  preserve absent footer metadata and original bytes; `ParquetOptions` is unchanged.
+- Breaking enum/profile migration: model 0.7.0, CSV 0.8.0, profile 0.7.0, Parquet 0.9.0.
+  Custom profiles need the new exact TIMESTAMP mapping; exhaustive enum matches need a new
+  arm. Existing mappings and configured record columns remain unchanged.
+- Preserve existing CSV/Parquet expected bytes and legacy-schema `created_by = tablekit 0.8.0`;
+  timestamp schemas use `tablekit 0.9.0`. Dependency versions/features/checksums, Rust 1.88
+  and the existing Chrono0543 exception are unchanged. No performance improvement is claimed.
+- [Contract and migration](docs/UTC-TIMESTAMPS-METADATA.md); final validation is recorded
+  there before release. Repository v0.9.0 tagging/publication remains a maintainer action.
+
+
 ### Fixed
 
 - `tablekit-profile` 0.6.2 builds from its package. The bundled profile moves from the

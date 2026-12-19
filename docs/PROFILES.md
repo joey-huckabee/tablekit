@@ -106,3 +106,20 @@ The profile crate is versioned independently; changing only its implementation n
 change the model or Parquet writer version and `created_by` metadata. A library repository's
 Cargo.lock does not control an application's lockfile: update and audit each independent
 workspace. See [CI.md](CI.md#zstandard-security-update-and-consumer-lockfiles).
+
+## Timestamp mapping migration (profile 0.7.0)
+
+Profiles must now contain all 13 canonical type mappings. Add this exact entry to custom
+profiles; missing entries or different units/UTC flags/physical or SQL types are refused:
+
+```toml
+[mappings.timestamp_micros_utc]
+sql = "TIMESTAMP"
+physical = "INT64"
+logical = "TIMESTAMP(MICROS,true)"
+```
+
+No length, precision or scale is permitted for this type. An I64 source cannot be reinterpreted
+as TIMESTAMP through a profile. Existing mappings, configured record/partition columns and
+templates are retained; the new entry does not convert existing numeric clocks or change
+record_time. Callers supply resolved UTC microseconds and own reader/database range checks.

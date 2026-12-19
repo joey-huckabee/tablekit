@@ -133,3 +133,13 @@ decimal word (`1024`) is not what they compare against.
 | Line ending on Linux | `\n` | `\r\n` unless `Lf` is chosen | The same bytes on every system. |
 
 Each case has a test in `crates/tablekit-csv/tests/expected.rs`.
+
+## UTC timestamp refusal
+
+`TimestampMicrosUtc` columns are not supported by CSV. `CsvFormat::new` and `CsvWriter::new`
+return `TableError::Format` before writing a header or sink bytes. Batch/source file helpers
+refuse the type before opening a temporary file or replacing a target, even for empty or
+all-null timestamp columns. Render caller-owned timestamp text into a `Text` column when
+CSV is needed; no calendar formatting or clock conversion is performed here. A timestamp
+`Value` supplied to an existing integer schema remains a type mismatch, not an I64 alias.
+All prior CSV formats and expected bytes are unchanged.

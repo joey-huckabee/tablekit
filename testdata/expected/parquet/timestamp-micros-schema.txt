@@ -1,0 +1,3 @@
+message schema {
+  OPTIONAL INT64 time (TIMESTAMP(MICROS,true));
+}
