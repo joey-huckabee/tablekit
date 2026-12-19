@@ -54,15 +54,104 @@ so a package version change does not alter old footer bytes. Schemas containing 
 timestamp type use `tablekit 0.9.0`. This conditional identity is intentional and part of
 the output contract; adding nonempty caller metadata changes only the supplied footer pairs.
 
-## Qualification checkpoint
+## Qualification at the frozen code checkpoint
 
-Focused native tests passed for integer timestamp boundaries/nulls/UTC schema, strict profile
-refusals, CSV pre-output refusal, metadata exact pairs and original/empty constructor bytes.
-Full qualification and baseline comparison are in progress. No release, Windows, PyArrow,
-full-suite or package-copy result is claimed at this checkpoint.
+Tested source: `7860866fd5bbb701208c37a4113cd6353835225c`, directly based on pinned released
+v0.8.1 `5fbb6b88e91d11163e00abff838d20123d6a2787`. Subsequent evidence commits change
+Markdown only. All data is invented; no reference XML, captures or production inputs used.
 
-The source is based on pinned released v0.8.1
-`5fbb6b88e91d11163e00abff838d20123d6a2787`. Existing expected files remain immutable; the new
-schema expectation is `testdata/expected/parquet/timestamp-micros-schema.txt`. The two fixture
-examples are `compatibility_fixture` (legacy/default plus empty metadata) and
-`timestamp_metadata_fixture` (new type and ordered pairs), using invented data only.
+Linux aarch64, installed stable Rust 1.99.1 and exact installed Rust 1.88.0, one owned Cargo
+build worker and serialized builds. No toolchain, project dependency or reader was installed.
+
+| Check | Actual result |
+|---|---|
+| Formatting; strict workspace/all-target Clippy; warning-free docs | Passed |
+| Native stable debug tests including doctests | 77 passed |
+| Stable release tests including doctests | 77 passed |
+| Rust 1.88.0 all-target build; debug tests including doctests | Passed; 77 passed |
+| Package-listed workspace copy, `.github/scripts/check-packages.py` | Built successfully |
+| Synthetic Git hook tests | 12 passed |
+| cargo-deny 0.20.2 advisories/sources | Passed with only unchanged Chrono0543 acceptance |
+| Existing expected files | All eight prior blobs byte-identical; one new timestamp schema added |
+
+Hosted stable Linux, stable Windows, Rust 1.88 Linux and dependency checks all passed at the
+code checkpoint in [PR28](https://github.com/joey-huckabee/tablekit/pull/28). Final Markdown
+head checks remain visible on the PR. The worker did not merge, tag, publish or change any
+consumer pin. Package-copy evidence is a workspace build from package-listed files and
+original manifests, not a crates.io publication or a consumer wheel installation.
+
+### Existing file byte protection
+
+Both baseline and candidate ran the legacy all-type fixture, 4096 rows in 13 columns,
+covering all 12 existing types, nulls, signed zeros, NaN/infinities, limits/subnormals,
+Unicode and quoted/multiline text. The baseline used its own unchanged exporter and an
+isolated target directory. The candidate exports its default files and empty-metadata
+constructor variants separately. No old golden was regenerated.
+
+All 16 Parquet comparisons (four codecs x dictionary off/on x default/empty metadata) and
+the CSV comparison are **whole-file byte-identical** to the baseline. CSV is 315259 bytes,
+SHA-256 `0fc334ddf185ca3f34cc9a65044c380df82e0f959acbf18495e7b15e576d1e88`.
+Each SHA below identifies the baseline, candidate default and candidate empty-metadata file:
+
+| File | Bytes | SHA-256, equal in all three paths |
+|---|---|---|
+| gzip-false.parquet | 13360 | `3ce66e01fd729e06b38182a97a9fea89818ca87ee1a51f5f2663cc3a564716ab` |
+| gzip-true.parquet | 4351 | `4a5d2754cd8b8d88c555f0eab86b471efd136d5b4094857c9a6f1f89ab52c5d6` |
+| none-false.parquet | 281202 | `7a79197de1df318af147753cb68e77de2478a942a91ea42f6a8113144d7d37c8` |
+| none-true.parquet | 20466 | `aed8f96fa8cfb74fe7185a34a285efe4864889ddd25cbb93413c3cd273725625` |
+| snappy-false.parquet | 41398 | `d7fc0cedcd91d6b33549a5dea1a10e00caf094549c4e075edb5dbb41122fd2ed` |
+| snappy-true.parquet | 4370 | `9abef3d3f37f50456e2b03613013e418b2fd1281d0259d033acde4761bf29351` |
+| zstd-false.parquet | 18765 | `cd81ca1efb1eda690ca113a4217a72e02901047454631ed87d0c4f55cf9a36ad` |
+| zstd-true.parquet | 3852 | `dd4d12d7871cbe5ddfe7d5ab9116950b9be7401d9e8897515129cba51cc3f1b5` |
+
+### Timestamp and metadata evidence
+
+Native tests inspect physical INT64 and logical UTC/MICROS directly, read integers/definition
+levels without datetime formatting, and cover null, epoch, +/-1us, pre-1970, year9999's last
+microsecond, i64 MIN/MAX, empty and all-null columns. The new independently authored expected
+schema is `testdata/expected/parquet/timestamp-micros-schema.txt`. Profile tests reject
+missing/unknown mappings, INT96, wrong units/UTC flags, SQL numeric aliases and decimal fields.
+
+CSV tests verify schema/sink/source refusal, no source batch read, no target replacement or
+temporary-file opening, and rejection of timestamp row values as I64. Native footer tests
+inspect every ordered pair, including duplicate/empty/Unicode/whitespace/NUL strings and
+`Some("")` versus `None`. Original, profile, metadata-empty and profile-metadata-empty
+constructors emit identical bytes across all eight compression/dictionary settings.
+
+Existing PyArrow **26.0.1** independently read the two timestamp fixtures, checked INT64 and
+`timestamp[us, tz=UTC]`, and cast to integer arrays before comparison. Both returned exactly:
+`[null, 0, 1, -1, -86400000000, 253402300799999999, -9223372036854775808, 9223372036854775807]`.
+This avoids Python datetime range limits. Unique UTF-8/empty metadata values were checked;
+PyArrow's dictionary metadata view cannot qualify duplicate order, which is covered by the
+native pair-vector tests above. No reader dependency is added to the Rust project.
+
+| Invented timestamp fixture | Bytes | SHA-256 |
+|---|---|---|
+| timestamp-metadata.parquet | 421 | `7e1b497fd44bf69f2fed4436831140228dd17c564a915971b184550778a508a5` |
+| timestamp.parquet | 331 | `8572052258a14bec7345b6f1f514dc8414d8138ee732d6f259d80fecea446d43` |
+
+Reproduce fixture export and optional existing-reader verification with:
+
+```bash
+cargo +stable run --locked -p tablekit-parquet --example compatibility_fixture -- LEGACY_OUTPUT_DIRECTORY
+cargo +stable run --locked -p tablekit-parquet --example timestamp_metadata_fixture -- TIMESTAMP_OUTPUT_DIRECTORY
+/path/to/existing-reader/python scripts/check_timestamp_metadata.py TIMESTAMP_OUTPUT_DIRECTORY REPORT.json
+```
+
+Keep baseline/candidate build directories separate. Do not convert endpoint timestamps to
+Python datetime objects when checking raw transport values. The legacy exporter adds only
+empty-metadata exports in its subdirectory; it does not change legacy input values.
+
+### Failures and limits
+
+Initial development checks found an incorrect TimeUnit enum spelling and test API mistakes;
+new-code Clippy findings concerned duplicate length arms, fixture function length, a test
+helper's ownership and an empty-vector assertion. These were corrected without a lint waiver,
+MSRV change or unrelated loop tuning. The inert handoff retains the original failed logs
+as well as final command/exit records. No observed output mismatch was retried or concealed.
+
+The installed native compiler is recorded above, not claimed to be the latest published
+Rust release. No database/Impala/Hive integration, clock interpretation, leap-second policy,
+calendar rendering, reader-wide compatibility or performance result is claimed. Full i64
+transport does not guarantee every reader's calendar range. No PR26 experiment is included.
+The source-only v0.9.0 release and downstream qualification/repins remain maintainer-owned.
