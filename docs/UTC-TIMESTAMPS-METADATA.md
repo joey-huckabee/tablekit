@@ -60,9 +60,9 @@ footer bytes. Schemas containing the new
 timestamp type use `tablekit 0.9.0`. This conditional identity is intentional and part of
 the output contract; adding nonempty caller metadata changes only the supplied footer pairs.
 
-## Qualification at the frozen code checkpoint
+## Qualification at the refined frozen code checkpoint
 
-Tested source: `7860866fd5bbb701208c37a4113cd6353835225c`, directly based on pinned released
+Tested source: `c8b17614bc46648cdfca613bfb14bca7ff1578e0`, based on pinned released
 v0.8.1 `5fbb6b88e91d11163e00abff838d20123d6a2787`. Subsequent evidence commits change
 Markdown only. All data is invented; no reference XML, captures or production inputs used.
 
@@ -72,9 +72,9 @@ build worker and serialized builds. No toolchain, project dependency or reader w
 | Check | Actual result |
 |---|---|
 | Formatting; strict workspace/all-target Clippy; warning-free docs | Passed |
-| Native stable debug tests including doctests | 77 passed |
-| Stable release tests including doctests | 77 passed |
-| Rust 1.88.0 all-target build; debug tests including doctests | Passed; 77 passed |
+| Native stable debug tests including doctests | 78 passed |
+| Stable release tests including doctests | 78 passed |
+| Rust 1.88.0 all-target build; debug tests including doctests | Passed; 78 passed |
 | Package-listed workspace copy, `.github/scripts/check-packages.py` | Built successfully |
 | Synthetic Git hook tests | 12 passed |
 | cargo-deny 0.20.2 advisories/sources | Passed with only unchanged Chrono0543 acceptance |
@@ -123,7 +123,8 @@ CSV tests verify schema/sink/source refusal, no source batch read, no target rep
 temporary-file opening, and rejection of timestamp row values as I64. Native footer tests
 inspect every ordered pair, including duplicate/empty/Unicode/whitespace/NUL strings and
 `Some("")` versus `None`. Original, profile, metadata-empty and profile-metadata-empty
-constructors emit identical bytes across all eight compression/dictionary settings.
+constructors emit identical bytes across all eight compression/dictionary settings, including
+both builtin 13-type and existing legacy-only 12-type profiles.
 
 Existing PyArrow **26.0.1** independently read the two timestamp fixtures, checked INT64 and
 `timestamp[us, tz=UTC]`, and cast to integer arrays before comparison. Both returned exactly:
@@ -163,12 +164,20 @@ calendar rendering, reader-wide compatibility or performance result is claimed. 
 transport does not guarantee every reader's calendar range. No PR26 experiment is included.
 The source-only v0.9.0 release and downstream qualification/repins remain maintainer-owned.
 
-## Legacy-profile compatibility refinement
+## Legacy-profile compatibility refinement and prior checkpoints
 
-After the original checkpoint above, the candidate was refined to preserve valid 12-type
-custom profiles for legacy schemas. The builtin still supplies all 13 mappings. A timestamp
-entry, when present, remains strictly validated; it is never silently inserted. Mapping
-resolution is now fallible, and Parquet propagates a missing timestamp mapping before writing
-sink bytes. Additional native tests compare default/empty-metadata outputs with legacy-only
-profiles and verify explicit timestamp refusal. Full requalification of this refinement is
-in progress; the earlier source hashes/results above remain historical and are not relabeled.
+The refined code preserves valid 12-type custom profiles for legacy schemas. The builtin
+still supplies all 13 mappings. A timestamp entry, when present, remains strictly validated;
+it is never silently inserted. Mapping resolution is fallible, and Parquet propagates a
+missing timestamp mapping before writing sink bytes. Native tests compare default and empty
+metadata outputs with legacy profiles, then verify explicit timestamp refusal. The source,
+lock/versions and old goldens otherwise retain the approved contracts above.
+
+The original `7860866fd5bbb701208c37a4113cd6353835225c` / Markdown head
+`f30a676fce17279b456f37f71c77259fe70726d5` qualification had 77 tests per mode and required the
+new mapping globally. Those sealed handoff archives remain preserved as prior evidence;
+they are superseded for release by this refined checkpoint's fallible API and 78-test runs.
+The refinement reused the original exact baseline files after verifying their recorded hashes;
+it did not regenerate baseline outputs or retry a failed byte comparison. Only one new-test
+Clippy let-else style diagnostic occurred during this refinement and was corrected without
+waiver; that original diagnostic is retained with the new final command/exit records.
