@@ -80,9 +80,10 @@ build worker and serialized builds. No toolchain, project dependency or reader w
 | cargo-deny 0.20.2 advisories/sources | Passed with only unchanged Chrono0543 acceptance |
 | Existing expected files | All eight prior blobs byte-identical; one new timestamp schema added |
 
-Hosted stable Linux, stable Windows, Rust 1.88 Linux and dependency checks all passed at the
-code checkpoint in [PR28](https://github.com/joey-huckabee/tablekit/pull/28). Final Markdown
-head checks remain visible on the PR. The worker did not merge, tag, publish or change any
+Hosted stable Linux, stable Windows, Rust 1.88 Linux and dependency results are recorded for
+the latest source-equivalent head in [PR28](https://github.com/joey-huckabee/tablekit/pull/28).
+Superseded or canceled runs are not counted as passes; the inert handoff records the actual
+final head and completed check results. The worker did not merge, tag, publish or change any
 consumer pin. Package-copy evidence is a workspace build from package-listed files and
 original manifests, not a crates.io publication or a consumer wheel installation.
 
