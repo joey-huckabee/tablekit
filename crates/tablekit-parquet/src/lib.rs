@@ -61,6 +61,11 @@ use tablekit::{
 };
 pub use tablekit_profile::{BUILTIN_TOML as DEFAULT_PARQUET_PROFILE, TargetProfile};
 
+// These are byte-format markers, not the actual crate or repository version. Keep them
+// fixed across version bumps so unchanged schemas retain identical footer bytes.
+const LEGACY_CREATED_BY_FORMAT_MARKER: &str = "tablekit 0.8.0";
+const TIMESTAMP_CREATED_BY_FORMAT_MARKER: &str = "tablekit 0.9.0";
+
 /// How the file is compressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ParquetCompression {
@@ -217,22 +222,20 @@ impl<W: Write + Send> ParquetWriter<W> {
             ParquetCompression::Gzip => Compression::GZIP(parquet::basic::GzipLevel::default()),
             ParquetCompression::Zstd => Compression::ZSTD(parquet::basic::ZstdLevel::default()),
         };
-        // Legacy schemas retain a byte-compatibility format marker, not the actual crate
-        // or repository version, so a version bump cannot change old footer bytes.
         let created_by = if schema
             .iter()
             .any(|f| f.data_type == tablekit::DataType::TimestampMicrosUtc)
         {
-            format!("tablekit {}", env!("CARGO_PKG_VERSION"))
+            TIMESTAMP_CREATED_BY_FORMAT_MARKER
         } else {
-            "tablekit 0.8.0".to_owned()
+            LEGACY_CREATED_BY_FORMAT_MARKER
         };
         let mut properties = WriterProperties::builder()
             .set_compression(compression)
             .set_dictionary_enabled(options.dictionary)
             .set_data_page_size_limit(options.data_page_bytes)
             .set_write_batch_size(options.write_batch_rows)
-            .set_created_by(created_by);
+            .set_created_by(created_by.to_owned());
         if !metadata.is_empty() {
             properties = properties.set_key_value_metadata(Some(
                 metadata

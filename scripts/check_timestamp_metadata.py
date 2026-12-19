@@ -9,6 +9,9 @@ import hashlib
 import json
 from pathlib import Path
 
+if not __debug__:
+    raise SystemExit("Timestamp validation requires assertions; do not run Python with -O or -OO")
+
 import pyarrow as pa
 import pyarrow.parquet as pq
 
