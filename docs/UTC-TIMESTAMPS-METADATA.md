@@ -63,8 +63,9 @@ the output contract; adding nonempty caller metadata changes only the supplied f
 ## Qualification at the refined frozen code checkpoint
 
 Tested source: `c8b17614bc46648cdfca613bfb14bca7ff1578e0`, based on pinned released
-v0.8.1 `5fbb6b88e91d11163e00abff838d20123d6a2787`. Subsequent evidence commits change
-Markdown only. All data is invented; no reference XML, captures or production inputs used.
+v0.8.1 `5fbb6b88e91d11163e00abff838d20123d6a2787`. The following evidence describes that
+preserved checkpoint; later review followups are recorded separately below. All data is
+invented; no reference XML, captures or production inputs used.
 
 Linux aarch64, installed stable Rust 1.99.1 and exact installed Rust 1.88.0, one owned Cargo
 build worker and serialized builds. No toolchain, project dependency or reader was installed.
@@ -182,3 +183,27 @@ The refinement reused the original exact baseline files after verifying their re
 it did not regenerate baseline outputs or retry a failed byte comparison. Only one new-test
 Clippy let-else style diagnostic occurred during this refinement and was corrected without
 waiver; that original diagnostic is retained with the new final command/exit records.
+
+## Ordinary-review followups
+
+Final source checkpoint: `6e255709a010e00f6182208d28725a7dcf143461`. The fallible lookup,
+optional strict timestamp mapping, legacy-profile success and timestamp-refusal regressions
+above are retained unchanged. The only new Rust change names both fixed `created_by`
+byte-format markers. Neither marker derives from the actual crate/repository version;
+unrelated version bumps must not alter either footer string.
+
+The assertion-based PyArrow checker now explicitly refuses optimized Python (`-O` or `-OO`)
+before importing PyArrow or accessing files. A subprocess regression checks both modes fail
+with an explicit diagnostic, no success output and an existing report preserved. Normal
+PyArrow 26.0.1 verification of both actual-writer files passed.
+
+At this source, all 13 recorded qualification commands passed: the same installed-toolchain
+fmt/strict Clippy/docs, stable debug/release and exact Rust 1.88 debug suites (78 tests/doctests
+each), MSRV all-target build, packaged-copy check, dependency audit, and Python tests. The
+Python suite now has 13 tests: the 12 existing hook tests plus the optimized-checker test.
+All 17 fresh legacy baseline comparisons and both prior timestamp-file byte comparisons
+passed; the timestamp hashes above remain unchanged. No manifest, lock, version, policy or
+expected-file bytes changed in this followup, and no performance work was rerun. Earlier
+logs and hosted results retain their original source attribution; final hosted evidence is
+recorded separately in the PR and inert handoff. Any later Markdown-only evidence commit
+does not require another runtime-suite execution.
