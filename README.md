@@ -37,9 +37,13 @@ current compatibility restrictions.
 
 ## Crate versions and compatibility
 
-The current workspace uses `tablekit-csv` 0.7.1, model/tablekit 0.6.0, Parquet 0.8.0, and
-`tablekit-profile` 0.6.1. Independent crate versioning preserves the Parquet writer's metadata
-when only CSV changes. Since CSV 0.7.0, exhaustive `CsvOptions` literals need `cell_formats`
+The 0.9.0 candidate uses model/tablekit 0.7.0, `tablekit-csv` 0.8.0,
+`tablekit-profile` 0.7.0 and `tablekit-parquet` 0.9.0. Existing schemas retain the
+`tablekit 0.8.0` Parquet byte-compatibility format marker, distinct from crate/repository
+versions. Timestamp schemas
+use `tablekit 0.9.0`. See [UTC timestamps and file metadata](docs/UTC-TIMESTAMPS-METADATA.md)
+for enum/profile migration and CSV refusal. Since CSV 0.7.0, exhaustive `CsvOptions` literals
+need `cell_formats`
 or `..CsvOptions::default()`. See [CHANGELOG.md](CHANGELOG.md),
 [CSV 0.7.0 validation](docs/CSV-070-VALIDATION.md) and
 [guarded/unguarded rows](docs/ROW-WRITER-GUARD.md).

@@ -27,6 +27,7 @@ than independently choosing a different widening.
 | `F32` | `FLOAT` | | `FLOAT` |
 | `F64` | `DOUBLE` | | `DOUBLE` |
 | `Text` | `BYTE_ARRAY` | `STRING` | `STRING` |
+| `TimestampMicrosUtc` | `INT64` | `TIMESTAMP(MICROS, isAdjustedToUTC=true)` | `TIMESTAMP` |
 
 A `u64` is a `DECIMAL(20,0)`, exact for every value: big-endian two's complement in 9 bytes,
 the first always zero. `BIGINT` would turn values from 2^63 up negative.
@@ -43,7 +44,7 @@ the first always zero. `BIGINT` would turn values from 2^63 up negative.
 | Dictionary encoding | On (option `dictionary`); see below |
 | Data page size | `data_page_bytes`: approximate uncompressed limit, default 1048576; positive |
 | Encoder batch | `write_batch_rows`: values per internal encoder batch, default 1024; positive |
-| `created_by` | `tablekit` and its version |
+| `created_by` | legacy byte-compatibility format marker `tablekit 0.8.0`; `tablekit 0.9.0` for timestamp schemas |
 | Partition columns | No extra capture columns in the file. Calling tools use the selected profile/order in directory names; see PROFILES.md. |
 
 `testdata/expected/parquet/schema.txt` is the schema a table of every type gives, as the
@@ -105,3 +106,29 @@ min/max statistics for an unfamiliar order while still reading the values. In th
 comparison, PyArrow 26.0.1 read every value but did not expose floating min/max statistics
 that it exposed for the 59.3.0 files. This is a reader/statistics compatibility caveat, not
 an assertion of unchanged physical files or database query performance.
+
+## UTC microseconds and caller metadata (0.9.0)
+
+`TimestampMicrosUtc` transports an already-resolved signed microsecond count since
+1970-01-01T00:00:00Z. Nulls use the existing presence bitmap. Values are written as INT64
+with UTC-adjusted MICROS annotation, never INT96; the full i64 range is transported without
+calendar conversion. A reader or SQL engine may have a narrower calendar range. Tablekit
+does not resolve acquisition clocks, ticks, anchors, leap seconds or timezones. Existing
+I64 and numeric record_time columns retain their original meanings and output bytes.
+
+`ParquetWriter::new_with_metadata` and `new_with_profile_and_metadata` accept ordered
+`Vec<(String, String)>` pairs. UTF-8 keys/values, whitespace, empty keys/values and duplicate
+keys are retained exactly. Every value is present (`Some`), including `Some("")` for an
+empty string. No entries are interpreted, injected or deduplicated. Empty input leaves
+footer metadata absent (`None`), preserving the existing constructor's bytes. Existing
+`ParquetOptions` literals and constructors remain valid. Metadata belongs to the whole file,
+not a batch or row group. A consumer that converts pairs to a map can lose duplicates/order.
+
+See [UTC-TIMESTAMPS-METADATA.md](UTC-TIMESTAMPS-METADATA.md) for migration, API usage and
+qualification. Old expected files are retained; the timestamp schema has its own new
+expected file in `testdata/expected/parquet/timestamp-micros-schema.txt`.
+
+The retained legacy `created_by` marker is deliberately distinct from the actual crate and
+repository versions. Existing 12-type custom profiles remain valid for existing schemas;
+without a timestamp mapping they refuse timestamp use explicitly before sink output. The
+fallible `TargetProfile::mapping` API does not insert a default mapping or reinterpret I64.
