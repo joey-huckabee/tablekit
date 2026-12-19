@@ -217,8 +217,8 @@ impl<W: Write + Send> ParquetWriter<W> {
             ParquetCompression::Gzip => Compression::GZIP(parquet::basic::GzipLevel::default()),
             ParquetCompression::Zstd => Compression::ZSTD(parquet::basic::ZstdLevel::default()),
         };
-        // Legacy schemas retain their established producer identifier so a crate version
-        // bump does not change previously written footer bytes.
+        // Legacy schemas retain a byte-compatibility format marker, not the actual crate
+        // or repository version, so a version bump cannot change old footer bytes.
         let created_by = if schema
             .iter()
             .any(|f| f.data_type == tablekit::DataType::TimestampMicrosUtc)
@@ -313,7 +313,7 @@ fn format_error(e: parquet::errors::ParquetError) -> TableError {
 /// The Parquet type of one column: optional, with the physical and logical types in the
 /// table above.
 fn column_type(field: &Field, profile: &TargetProfile) -> Result<Type, TableError> {
-    let mapping = profile.mapping(field.data_type);
+    let mapping = profile.mapping(field.data_type).map_err(profile_error)?;
     let physical = match mapping.physical.as_str() {
         "BOOLEAN" => PhysicalType::BOOLEAN,
         "INT32" => PhysicalType::INT32,

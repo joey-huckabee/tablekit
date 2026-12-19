@@ -9,7 +9,7 @@
 //! use tablekit::{DataType};
 //! use tablekit_profile::TargetProfile;
 //! let profile = TargetProfile::builtin()?;
-//! assert_eq!(profile.mapping(DataType::U64).sql, "DECIMAL(20,0)");
+//! assert_eq!(profile.mapping(DataType::U64)?.sql, "DECIMAL(20,0)");
 //! # Ok::<(), tablekit_profile::ProfileError>(())
 //! ```
 
@@ -243,12 +243,14 @@ impl TargetProfile {
         Ok(selected)
     }
 
-    /// Resolved mapping. Completeness is checked at construction, with no fallback mapping.
-    #[must_use]
-    pub fn mapping(&self, data_type: DataType) -> &TypeMapping {
-        // A validated profile has exactly one entry for every DataType. Deserialization is
-        // private to parse(), and callers cannot mutate the map after validation.
-        &self.mappings[type_key(data_type)]
+    /// Resolves a type without fallback or coercion. Legacy profiles may omit the new
+    /// timestamp mapping while retaining every existing mapping.
+    ///
+    /// # Errors
+    /// The requested mapping is absent, notably [`DataType::TimestampMicrosUtc`] in a
+    /// legacy-only profile.
+    pub fn mapping(&self, data_type: DataType) -> Result<&TypeMapping, ProfileError> {
+        self.named_mapping(type_key(data_type))
     }
 
     /// Resolves a canonical source key used by a configured extra column.
@@ -267,12 +269,19 @@ impl TargetProfile {
                 "expected schema_version = 1 and a nonempty id".into(),
             ));
         }
-        if self.mappings.len() != TYPES.len() {
+        let timestamp_present = self
+            .mappings
+            .contains_key(type_key(DataType::TimestampMicrosUtc));
+        let required_count = TYPES.len() - usize::from(!timestamp_present);
+        if self.mappings.len() != required_count {
             return Err(ProfileError(
-                "mappings must contain exactly the 13 canonical source types".into(),
+                "mappings require the 12 legacy canonical types and optionally timestamp_micros_utc".into(),
             ));
         }
         for data_type in TYPES {
+            if data_type == DataType::TimestampMicrosUtc && !timestamp_present {
+                continue;
+            }
             let key = type_key(data_type);
             let m = self.named_mapping(key)?;
             validate_mapping(data_type, m)
@@ -464,7 +473,7 @@ mod tests {
     fn bundled_profile_and_generated_constants_agree() {
         let p = TargetProfile::builtin().unwrap();
         assert_eq!(p.id(), "cloudera-impala-hive-v1");
-        assert_eq!(p.mapping(DataType::U64).sql, BUILTIN_UINT64_TYPE);
+        assert_eq!(p.mapping(DataType::U64).unwrap().sql, BUILTIN_UINT64_TYPE);
         for (columns, expected) in [
             (&p.sql.record_columns, BUILTIN_RECORD_COLUMNS),
             (&p.sql.partition_columns, BUILTIN_PARTITION_COLUMNS),
@@ -533,8 +542,8 @@ mod tests {
             profile.sql.partition_columns[4].comment
         );
         assert_eq!(
-            selected.mapping(DataType::U64).sql,
-            profile.mapping(DataType::U64).sql
+            selected.mapping(DataType::U64).unwrap().sql,
+            profile.mapping(DataType::U64).unwrap().sql
         );
         assert_eq!(
             profile

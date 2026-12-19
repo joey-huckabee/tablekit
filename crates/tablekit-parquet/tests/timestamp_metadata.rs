@@ -50,6 +50,7 @@ fn timestamp_round_trip_preserves_full_integer_domain_and_utc_micros_schema() {
         TargetProfile::builtin()
             .unwrap()
             .mapping(DataType::TimestampMicrosUtc)
+            .unwrap()
             .sql,
         "TIMESTAMP"
     );
@@ -85,6 +86,7 @@ fn legacy_batch() -> Batch {
 fn original_and_empty_metadata_constructors_preserve_exact_footer_bytes() {
     let batch = legacy_batch();
     let profile = TargetProfile::builtin().unwrap();
+    let legacy = legacy_profile();
     for codec in ["none", "snappy", "gzip", "zstd"] {
         for dictionary in [false, true] {
             let options = ParquetOptions {
@@ -93,7 +95,7 @@ fn original_and_empty_metadata_constructors_preserve_exact_footer_bytes() {
                 ..ParquetOptions::default()
             };
             let mut files = Vec::new();
-            for variant in 0..4 {
+            for variant in 0..6 {
                 let file = path(&format!("empty-{codec}-{dictionary}-{variant}.parquet"));
                 let out = File::create(&file).unwrap();
                 let mut writer = match variant {
@@ -102,11 +104,19 @@ fn original_and_empty_metadata_constructors_preserve_exact_footer_bytes() {
                     2 => {
                         ParquetWriter::new_with_metadata(out, batch.schema(), &options, Vec::new())
                     }
-                    _ => ParquetWriter::new_with_profile_and_metadata(
+                    3 => ParquetWriter::new_with_profile_and_metadata(
                         out,
                         batch.schema(),
                         &options,
                         profile,
+                        Vec::new(),
+                    ),
+                    4 => ParquetWriter::new_with_profile(out, batch.schema(), &options, &legacy),
+                    _ => ParquetWriter::new_with_profile_and_metadata(
+                        out,
+                        batch.schema(),
+                        &options,
+                        &legacy,
                         Vec::new(),
                     ),
                 }
@@ -228,4 +238,36 @@ fn empty_and_all_null_timestamp_columns_remain_valid() {
         assert_eq!(values, [] as [i64; 0]);
         std::fs::remove_file(file).unwrap();
     }
+}
+
+fn legacy_profile() -> TargetProfile {
+    let block = "[mappings.timestamp_micros_utc]\nsql = \"TIMESTAMP\"\nphysical = \"INT64\"\nlogical = \"TIMESTAMP(MICROS,true)\"\n";
+    let text = tablekit_parquet::DEFAULT_PARQUET_PROFILE.replace(block, "");
+    assert_ne!(text, tablekit_parquet::DEFAULT_PARQUET_PROFILE);
+    TargetProfile::parse(&text).unwrap()
+}
+
+#[test]
+fn legacy_profile_refuses_timestamp_use_before_writing() {
+    let profile = legacy_profile();
+    let batch = Batch::new(vec![Column::new(
+        "time",
+        Values::TimestampMicrosUtc(vec![0]),
+    )])
+    .unwrap();
+    let mut out = b"prefix".to_vec();
+    let options = ParquetOptions::default();
+    let Err(error) = ParquetWriter::new_with_profile_and_metadata(
+        &mut out,
+        batch.schema(),
+        &options,
+        &profile,
+        vec![("source".into(), "opaque".into())],
+    ) else {
+        panic!("a missing timestamp mapping must not fall back")
+    };
+    assert!(
+        matches!(error, tablekit::TableError::Format(ref text) if text.contains("timestamp_micros_utc"))
+    );
+    assert_eq!(out, b"prefix");
 }

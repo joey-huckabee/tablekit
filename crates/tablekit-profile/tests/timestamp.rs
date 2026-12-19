@@ -9,7 +9,7 @@ fn timestamp_mapping_is_explicit_and_strict() {
         type_key(DataType::TimestampMicrosUtc),
         "timestamp_micros_utc"
     );
-    let mapping = profile.mapping(DataType::TimestampMicrosUtc);
+    let mapping = profile.mapping(DataType::TimestampMicrosUtc).unwrap();
     assert_eq!(
         (&*mapping.sql, &*mapping.physical, &*mapping.logical),
         ("TIMESTAMP", "INT64", "TIMESTAMP(MICROS,true)")
@@ -21,7 +21,11 @@ fn timestamp_mapping_is_explicit_and_strict() {
     let block = "[mappings.timestamp_micros_utc]\nsql = \"TIMESTAMP\"\nphysical = \"INT64\"\nlogical = \"TIMESTAMP(MICROS,true)\"\n";
     assert!(BUILTIN_TOML.contains(block));
     let without = BUILTIN_TOML.replace(block, "");
-    assert!(TargetProfile::parse(&without).is_err());
+    let legacy = TargetProfile::parse(&without).unwrap();
+    assert_eq!(legacy.mapping(DataType::I64).unwrap().sql, "BIGINT");
+    assert_eq!(legacy.mapping(DataType::U64).unwrap().sql, "DECIMAL(20,0)");
+    let missing = legacy.mapping(DataType::TimestampMicrosUtc).unwrap_err();
+    assert!(missing.0.contains("timestamp_micros_utc"));
     for replacement in [
         block.replace("MICROS", "MILLIS"),
         block.replace("true", "false"),

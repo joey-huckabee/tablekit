@@ -39,7 +39,8 @@ current compatibility restrictions.
 
 The 0.9.0 candidate uses model/tablekit 0.7.0, `tablekit-csv` 0.8.0,
 `tablekit-profile` 0.7.0 and `tablekit-parquet` 0.9.0. Existing schemas retain the
-`tablekit 0.8.0` Parquet producer identifier to preserve legacy bytes. Timestamp schemas
+`tablekit 0.8.0` Parquet byte-compatibility format marker, distinct from crate/repository
+versions. Timestamp schemas
 use `tablekit 0.9.0`. See [UTC timestamps and file metadata](docs/UTC-TIMESTAMPS-METADATA.md)
 for enum/profile migration and CSV refusal. Since CSV 0.7.0, exhaustive `CsvOptions` literals
 need `cell_formats`

@@ -12,9 +12,11 @@ pairs. It does not change any existing column's meaning or interpret source cloc
   conversion. Consumers must check their reader/database's supported range.
 - Parquet physical INT64, logical TIMESTAMP with MICROS and `isAdjustedToUTC=true`, never
   INT96. The profile SQL type is TIMESTAMP. Existing I64 and record_time mappings stay put.
-- Every custom profile needs the new exact `timestamp_micros_utc` entry documented in
-  [PROFILES.md](PROFILES.md#timestamp-mapping-migration-profile-070). All 13 canonical types
-  are mandatory; other units/UTC flags, INT96, numeric aliases and decimal fields are refused.
+- Legacy custom profiles retain their 12 required mappings and remain valid for existing
+  schemas. Timestamp use requires the optional exact `timestamp_micros_utc` entry in
+  [PROFILES.md](PROFILES.md#timestamp-mapping-migration-profile-070); absence returns an
+  explicit error, never a fallback. A supplied timestamp entry with other units/UTC flags,
+  INT96, numeric aliases or decimal fields is refused at profile parsing.
 - CSV refuses this schema with `TableError::Format` before sink output or file creation.
   Callers may render their own text into an existing Text column. No date formatting is added.
 
@@ -45,12 +47,16 @@ The constructor's Rustdoc has a runnable example. For atomic files, create the w
 | tablekit-profile | 0.6.2 | 0.7.0 |
 | tablekit-parquet | 0.8.0 | 0.9.0 |
 
-The new public enum variants and required profile entry are breaking pre-1.0 changes.
+The new public enum variants and the fallible profile resolution API are breaking pre-1.0
+changes. `TargetProfile::mapping(type)` now returns `Result<&TypeMapping, ProfileError>`;
+callers should propagate its error with `?`. This avoids a panic or fabricated mapping when
+an existing 12-type profile is asked to resolve the optional timestamp type.
 Pin all tablekit crates to the same source revision so their model types agree. No external
 package versions, features, checksums, MSRV or audit policy change. Core stays dependency-free.
 
-Legacy schemas retain `created_by = "tablekit 0.8.0"` as their established encoding identifier,
-so a package version change does not alter old footer bytes. Schemas containing the new
+Legacy schemas retain `created_by = "tablekit 0.8.0"` as their byte-compatibility format marker,
+distinct from the actual crate/repository version, so a version bump does not alter old
+footer bytes. Schemas containing the new
 timestamp type use `tablekit 0.9.0`. This conditional identity is intentional and part of
 the output contract; adding nonempty caller metadata changes only the supplied footer pairs.
 
@@ -109,8 +115,9 @@ Each SHA below identifies the baseline, candidate default and candidate empty-me
 Native tests inspect physical INT64 and logical UTC/MICROS directly, read integers/definition
 levels without datetime formatting, and cover null, epoch, +/-1us, pre-1970, year9999's last
 microsecond, i64 MIN/MAX, empty and all-null columns. The new independently authored expected
-schema is `testdata/expected/parquet/timestamp-micros-schema.txt`. Profile tests reject
-missing/unknown mappings, INT96, wrong units/UTC flags, SQL numeric aliases and decimal fields.
+schema is `testdata/expected/parquet/timestamp-micros-schema.txt`. Profile tests accept legacy-only profiles, explicitly refuse timestamp use without its
+mapping, and reject unknown mappings, INT96, wrong units/UTC flags, SQL numeric aliases and
+decimal fields.
 
 CSV tests verify schema/sink/source refusal, no source batch read, no target replacement or
 temporary-file opening, and rejection of timestamp row values as I64. Native footer tests
@@ -155,3 +162,13 @@ Rust release. No database/Impala/Hive integration, clock interpretation, leap-se
 calendar rendering, reader-wide compatibility or performance result is claimed. Full i64
 transport does not guarantee every reader's calendar range. No PR26 experiment is included.
 The source-only v0.9.0 release and downstream qualification/repins remain maintainer-owned.
+
+## Legacy-profile compatibility refinement
+
+After the original checkpoint above, the candidate was refined to preserve valid 12-type
+custom profiles for legacy schemas. The builtin still supplies all 13 mappings. A timestamp
+entry, when present, remains strictly validated; it is never silently inserted. Mapping
+resolution is now fallible, and Parquet propagates a missing timestamp mapping before writing
+sink bytes. Additional native tests compare default/empty-metadata outputs with legacy-only
+profiles and verify explicit timestamp refusal. Full requalification of this refinement is
+in progress; the earlier source hashes/results above remain historical and are not relabeled.

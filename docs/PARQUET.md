@@ -44,7 +44,7 @@ the first always zero. `BIGINT` would turn values from 2^63 up negative.
 | Dictionary encoding | On (option `dictionary`); see below |
 | Data page size | `data_page_bytes`: approximate uncompressed limit, default 1048576; positive |
 | Encoder batch | `write_batch_rows`: values per internal encoder batch, default 1024; positive |
-| `created_by` | `tablekit 0.8.0` for legacy schemas; `tablekit 0.9.0` when a timestamp column is present |
+| `created_by` | legacy byte-compatibility format marker `tablekit 0.8.0`; `tablekit 0.9.0` for timestamp schemas |
 | Partition columns | No extra capture columns in the file. Calling tools use the selected profile/order in directory names; see PROFILES.md. |
 
 `testdata/expected/parquet/schema.txt` is the schema a table of every type gives, as the
@@ -127,3 +127,8 @@ not a batch or row group. A consumer that converts pairs to a map can lose dupli
 See [UTC-TIMESTAMPS-METADATA.md](UTC-TIMESTAMPS-METADATA.md) for migration, API usage and
 qualification. Old expected files are retained; the timestamp schema has its own new
 expected file in `testdata/expected/parquet/timestamp-micros-schema.txt`.
+
+The retained legacy `created_by` marker is deliberately distinct from the actual crate and
+repository versions. Existing 12-type custom profiles remain valid for existing schemas;
+without a timestamp mapping they refuse timestamp use explicitly before sink output. The
+fallible `TargetProfile::mapping` API does not insert a default mapping or reinterpret I64.

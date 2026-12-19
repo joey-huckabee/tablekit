@@ -22,9 +22,12 @@ are recorded separately where available.
   ordered UTF-8 string pairs with exact whitespace, empty values and duplicates. Empty pairs
   preserve absent footer metadata and original bytes; `ParquetOptions` is unchanged.
 - Breaking enum/profile migration: model 0.7.0, CSV 0.8.0, profile 0.7.0, Parquet 0.9.0.
-  Custom profiles need the new exact TIMESTAMP mapping; exhaustive enum matches need a new
-  arm. Existing mappings and configured record columns remain unchanged.
-- Preserve existing CSV/Parquet expected bytes and legacy-schema `created_by = tablekit 0.8.0`;
+  Legacy 12-type custom profiles remain valid; timestamp use needs an exact optional mapping
+  and otherwise returns an explicit error. `TargetProfile::mapping` now returns `Result` to
+  avoid fallback/panic for absent timestamp support. Exhaustive enum matches need a new arm.
+  Existing mappings and configured record columns remain unchanged.
+- Preserve existing CSV/Parquet expected bytes and legacy-schema byte-compatibility format
+  marker `created_by = tablekit 0.8.0`, distinct from actual crate/repository versions;
   timestamp schemas use `tablekit 0.9.0`. Dependency versions/features/checksums, Rust 1.88
   and the existing Chrono0543 exception are unchanged. No performance improvement is claimed.
 - [Contract and migration](docs/UTC-TIMESTAMPS-METADATA.md); final validation is recorded

@@ -109,8 +109,9 @@ workspace. See [CI.md](CI.md#zstandard-security-update-and-consumer-lockfiles).
 
 ## Timestamp mapping migration (profile 0.7.0)
 
-Profiles must now contain all 13 canonical type mappings. Add this exact entry to custom
-profiles; missing entries or different units/UTC flags/physical or SQL types are refused:
+The 12 existing canonical mappings remain required. Existing custom profiles may omit the
+new timestamp entry and remain valid for legacy schemas. To support timestamps, add this
+exact optional entry; other units/UTC flags/physical or SQL types are refused:
 
 ```toml
 [mappings.timestamp_micros_utc]
@@ -118,6 +119,11 @@ sql = "TIMESTAMP"
 physical = "INT64"
 logical = "TIMESTAMP(MICROS,true)"
 ```
+
+`TargetProfile::mapping(DataType)` now returns `Result<&TypeMapping, ProfileError>`. Missing
+timestamp resolution returns an error; there is no injected mapping, panic or coercion. The
+Parquet constructor propagates this error before sink output. Callers should use `?` when
+resolving a mapping. Unknown or missing legacy mappings still invalidate a profile.
 
 No length, precision or scale is permitted for this type. An I64 source cannot be reinterpreted
 as TIMESTAMP through a profile. Existing mappings, configured record/partition columns and
