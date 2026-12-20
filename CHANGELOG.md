@@ -12,7 +12,27 @@ are recorded separately where available.
 
 ## [Unreleased]
 
-### 0.9.0 candidate — UTC microseconds and Parquet file metadata
+## [0.10.0]
+
+- Reuse bounded conversion scratch, borrow dense primitive input and share
+  owned text and decimal payloads. The serial writer preserves existing output.
+- Add opt-in column workers through `ParquetWriter::with_column_workers`.
+  Columns are written in schema order. The default is one worker.
+- `ParquetWriter::finish()` now returns `(output, rows)`. File and stream
+  convenience functions still return row counts.
+
+- Nine interleaved synthetic repetitions on Linux ARM64 measured median mixed Zstd
+  write times of 299.70, 247.20 and 166.71 ms with 1, 2 and 4 workers. Median peak
+  process RSS was 22.79, 23.86 and 26.46 MiB. Four workers took 17.90 ms for the
+  uncompressed numeric workload versus 13.24 ms with one worker. These measurements
+  use a counting sink with input generation outside the timed interval.
+- Complete exports match v0.9.0 for worker settings 1, 2, 4 and above the schema
+  width across all codecs, dictionary modes, and UTC and legacy schemas. PyArrow
+  verifies values and row groups in the same files.
+
+## [0.9.0] - 2026-12-19
+
+### UTC microseconds and Parquet file metadata
 
 - Add `DataType::TimestampMicrosUtc`, `Values::TimestampMicrosUtc(Vec<i64>)` and row
   `Value::TimestampMicrosUtc(i64)`: already-resolved UTC microseconds with normal null/length
@@ -31,8 +51,10 @@ are recorded separately where available.
   timestamp schemas use `tablekit 0.9.0`. Dependency versions/features/checksums, Rust 1.88
   and the existing Chrono0543 exception are unchanged. No performance improvement is claimed.
 - [Contract and migration](docs/UTC-TIMESTAMPS-METADATA.md); final validation is recorded
-  there before release. Repository v0.9.0 tagging/publication remains a maintainer action.
+  there.
 
+
+## [0.8.1] - 2026-12-15
 
 ### Fixed
 

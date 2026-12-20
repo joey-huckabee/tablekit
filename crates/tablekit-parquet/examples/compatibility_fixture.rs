@@ -53,7 +53,7 @@ fn write_empty_metadata(
         Vec::new(),
     )?;
     writer.write(batch)?;
-    writer.finish()?;
+    let _ = writer.finish()?;
     Ok(())
 }
 

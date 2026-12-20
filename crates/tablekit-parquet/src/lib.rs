@@ -44,7 +44,10 @@
     )
 )]
 
+mod parallel;
+
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -124,16 +127,36 @@ impl Default for ParquetOptions {
     }
 }
 
+// Keep the sink recoverable after Parquet has emitted and flushed its footer.
+struct Sink<W>(Option<W>);
+
+impl<W: Write> Write for Sink<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.as_mut().ok_or_else(missing_sink)?.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.as_mut().ok_or_else(missing_sink)?.flush()
+    }
+}
+
+#[cold]
+fn missing_sink() -> std::io::Error {
+    std::io::Error::other("Parquet output sink is unavailable")
+}
+
 /// Writes a table as Parquet in one or more batches, one row group per batch.
 ///
 /// The writer can retain up to 4 MiB of conversion scratch capacity between writes.
 /// Active row-group staging, Parquet encoder memory, and file metadata are additional.
 pub struct ParquetWriter<W: Write + Send> {
-    writer: SerializedFileWriter<W>,
+    writer: SerializedFileWriter<Sink<W>>,
     schema: Vec<Field>,
     rows: u64,
     dictionary: bool,
     scratch: Scratch,
+    column_workers: NonZeroUsize,
+    failed: bool,
 }
 
 impl<W: Write + Send> ParquetWriter<W> {
@@ -176,7 +199,8 @@ impl<W: Write + Send> ParquetWriter<W> {
     ///     vec![("source".into(), "already resolved UTC".into())],
     /// )?;
     /// writer.write(&batch)?;
-    /// assert_eq!(writer.finish()?, 2);
+    /// let (_, rows) = writer.finish()?;
+    /// assert_eq!(rows, 2);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
@@ -250,15 +274,28 @@ impl<W: Write + Send> ParquetWriter<W> {
             ));
         }
         let properties = properties.build();
-        let writer = SerializedFileWriter::new(out, Arc::new(root), Arc::new(properties))
-            .map_err(format_error)?;
+        let writer =
+            SerializedFileWriter::new(Sink(Some(out)), Arc::new(root), Arc::new(properties))
+                .map_err(format_error)?;
         Ok(ParquetWriter {
             writer,
             schema,
             rows: 0,
             dictionary: options.dictionary,
             scratch: Scratch::default(),
+            column_workers: NonZeroUsize::MIN,
+            failed: false,
         })
+    }
+
+    /// Chooses the maximum column workers per row group. The default is one.
+    ///
+    /// Parallel encoding uses one worker per active column and caps the width to the
+    /// schema's column count. Empty batches use the serial path.
+    #[must_use]
+    pub fn with_column_workers(mut self, count: NonZeroUsize) -> Self {
+        self.column_workers = count;
+        self
     }
 
     /// Appends `batch` as one row group.
@@ -268,6 +305,9 @@ impl<W: Write + Send> ParquetWriter<W> {
     /// [`TableError::SchemaMismatch`] if its columns differ from the file's, or writing
     /// failed.
     pub fn write(&mut self, batch: &Batch) -> Result<(), TableError> {
+        if self.failed {
+            return Err(failed_writer());
+        }
         let found = batch.schema();
         if found != self.schema {
             return Err(TableError::SchemaMismatch {
@@ -275,6 +315,31 @@ impl<W: Write + Send> ParquetWriter<W> {
                 found,
             });
         }
+        let result = self.write_group(batch);
+        self.failed = result.is_err();
+        result?;
+        self.rows += batch.rows() as u64;
+        Ok(())
+    }
+
+    fn write_group(&mut self, batch: &Batch) -> Result<(), TableError> {
+        let workers = self.column_workers.get().min(batch.columns().len());
+        if workers > 1 && batch.rows() > 0 {
+            let descriptors = self.writer.schema_descr().columns().to_vec();
+            let properties = Arc::clone(self.writer.properties());
+            let mut group = self.writer.next_row_group().map_err(format_error)?;
+            parallel::write_columns(
+                &mut group,
+                batch.columns(),
+                &descriptors,
+                &properties,
+                self.dictionary,
+                workers,
+            )?;
+            group.close().map_err(format_error)?;
+            return Ok(());
+        }
+
         let mut group = self.writer.next_row_group().map_err(format_error)?;
         for column in batch.columns() {
             let Some(mut chunk) = group.next_column().map_err(format_error)? else {
@@ -282,32 +347,27 @@ impl<W: Write + Send> ParquetWriter<W> {
                     "fewer Parquet columns than table columns".into(),
                 ));
             };
-            let rows = column.values().len();
-            if column.has_missing() {
-                self.scratch
-                    .levels
-                    .extend((0..rows).map(|r| i16::from(column.is_present(r))));
-            } else {
-                self.scratch.levels.resize(rows, 1);
-            }
-            let result = write_column(chunk.untyped(), column, self.dictionary, &mut self.scratch);
-            clear_scratch(&mut self.scratch.levels);
-            result?;
+            self.scratch
+                .write(chunk.untyped(), column, self.dictionary)?;
             chunk.close().map_err(format_error)?;
         }
         group.close().map_err(format_error)?;
-        self.rows += batch.rows() as u64;
         Ok(())
     }
 
-    /// Writes the file's footer, and returns the rows written.
+    /// Finalizes the file, flushes its sink, and returns the sink and rows written.
+    /// The caller can use the returned sink for any additional persistence steps.
     ///
     /// # Errors
     ///
     /// Writing failed.
-    pub fn finish(self) -> Result<u64, TableError> {
-        self.writer.close().map_err(format_error)?;
-        Ok(self.rows)
+    pub fn finish(mut self) -> Result<(W, u64), TableError> {
+        if self.failed {
+            return Err(failed_writer());
+        }
+        self.writer.finish().map_err(format_error)?;
+        let sink = self.writer.inner_mut().0.take().ok_or_else(missing_sink)?;
+        Ok((sink, self.rows))
     }
 }
 
@@ -315,6 +375,11 @@ impl<W: Write + Send> BatchWriter for ParquetWriter<W> {
     fn write_batch(&mut self, batch: &Batch) -> Result<(), TableError> {
         self.write(batch)
     }
+}
+
+#[cold]
+fn failed_writer() -> TableError {
+    TableError::Format("Parquet writer cannot continue after a row group failed".into())
 }
 
 #[cold]
@@ -405,6 +470,26 @@ struct Scratch {
     double: Vec<f64>,
     text: Vec<ByteArray>,
     decimal: Vec<FixedLenByteArray>,
+}
+
+impl Scratch {
+    fn write(
+        &mut self,
+        chunk: &mut ColumnWriter<'_>,
+        column: &Column,
+        dictionary: bool,
+    ) -> Result<(), TableError> {
+        let rows = column.values().len();
+        if column.has_missing() {
+            self.levels
+                .extend((0..rows).map(|r| i16::from(column.is_present(r))));
+        } else {
+            self.levels.resize(rows, 1);
+        }
+        let result = write_column(chunk, column, dictionary, self);
+        clear_scratch(&mut self.levels);
+        result
+    }
 }
 
 fn clear_scratch<T>(buffer: &mut Vec<T>) {
@@ -615,7 +700,7 @@ pub fn write_to(
 ) -> Result<u64, TableError> {
     let mut w = ParquetWriter::new(out, batch.schema(), options)?;
     w.write(batch)?;
-    w.finish()
+    w.finish().map(|(_, rows)| rows)
 }
 
 /// Writes `batch` to the file at `path`, whole or not at all (see
@@ -640,7 +725,7 @@ pub fn write_to_with_profile(
 ) -> Result<u64, TableError> {
     let mut writer = ParquetWriter::new_with_profile(out, batch.schema(), options, profile)?;
     writer.write(batch)?;
-    writer.finish()
+    writer.finish().map(|(_, rows)| rows)
 }
 
 /// Writes a batch atomically using the explicit target profile.
@@ -726,6 +811,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn finish_returns_the_owned_sink() -> Result<(), TableError> {
+        let batch = Batch::new(vec![Column::new("n", Values::I32(vec![1, 2]))])?;
+        let mut writer =
+            ParquetWriter::new(Vec::new(), batch.schema(), &ParquetOptions::default())?;
+        writer.write(&batch)?;
+        let (bytes, rows) = writer.finish()?;
+        let mut borrowed = Vec::new();
+        assert_eq!(
+            write_to(&mut borrowed, &batch, &ParquetOptions::default())?,
+            rows
+        );
+        assert_eq!(rows, 2);
+        assert_eq!(bytes, borrowed);
+        Ok(())
+    }
+
+    #[test]
+    fn finish_preserves_flush_errors() -> Result<(), TableError> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct FlushError(Arc<AtomicBool>);
+        impl Write for FlushError {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                if self.0.load(Ordering::Relaxed) {
+                    Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let batch = Batch::new(vec![Column::new("n", Values::I32(vec![1]))])?;
+        let fail = Arc::new(AtomicBool::new(false));
+        let mut writer = ParquetWriter::new(
+            FlushError(Arc::clone(&fail)),
+            batch.schema(),
+            &ParquetOptions::default(),
+        )?;
+        writer.write(&batch)?;
+        fail.store(true, Ordering::Relaxed);
+        assert!(matches!(writer.finish(), Err(TableError::Io(error))
+            if error.kind() == std::io::ErrorKind::BrokenPipe));
+        Ok(())
+    }
+
+    #[test]
     fn drops_oversized_scratch_and_reuses_small_buffers() -> Result<(), TableError> {
         let oversized = RETAINED_BYTES_PER_BUFFER / size_of::<i16>() + 1;
         let large = Batch::new(vec![Column::new("n", Values::I8(vec![7; oversized]))])?;
@@ -748,7 +883,7 @@ mod tests {
         writer.write(&small)?;
         assert_eq!(writer.scratch.levels.as_ptr(), levels);
         assert_eq!(writer.scratch.int32.as_ptr(), int32);
-        assert_eq!(writer.finish()?, (oversized + 2 * small.rows()) as u64);
+        assert_eq!(writer.finish()?.1, (oversized + 2 * small.rows()) as u64);
         Ok(())
     }
 }

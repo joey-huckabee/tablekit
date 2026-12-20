@@ -83,6 +83,19 @@ security fixes, with Parquet and the native codec unchanged. Consumers must upda
 lockfiles; pinning tablekit alone does not constrain these transitive versions. See
 [the dependency policy and application lockfile guidance](CI.md#zstandard-security-update-and-consumer-lockfiles).
 
+For incremental writes, `ParquetWriter::finish` writes the footer, flushes the sink
+and returns `(sink, rows)`. The convenience functions return the row count.
+The caller owns any additional persistence steps for a recovered sink.
+
+`ParquetWriter::with_column_workers` selects an explicit positive worker limit.
+The default is one. Concurrent encoding takes up to that many columns at a time
+within one row group and appends the encoded chunks in schema order. Empty groups
+use the serial path. The parallel path retains the caller's input batch plus the
+current window of encoded chunks and workers' active scratch and codec state.
+The serial writer can retain up to 4 MiB of conversion scratch between batches.
+Parquet's footer and index metadata also accumulate during the file. A failed
+row-group write prevents the writer from finalizing the file.
+
 Page size is approximate: the encoder checks boundaries between internal batches, and
 an individual value can exceed the limit. Encoder batches are not row groups. Each call
 to `write_batch` still writes one row group; gathering batches to a target row-group size

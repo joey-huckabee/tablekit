@@ -137,7 +137,7 @@ fn uncompressed_and_in_several_row_groups() {
         let mut w = ParquetWriter::new(out, whole.schema(), &options)?;
         w.write(&whole)?;
         w.write(&whole)?;
-        assert_eq!(w.finish()?, 6);
+        assert_eq!(w.finish()?.1, 6);
         Ok::<(), TableError>(())
     })
     .unwrap();
