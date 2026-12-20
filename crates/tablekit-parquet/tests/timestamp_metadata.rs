@@ -86,6 +86,7 @@ fn legacy_batch() -> Batch {
 fn original_and_empty_metadata_constructors_preserve_exact_footer_bytes() {
     let batch = legacy_batch();
     let profile = TargetProfile::builtin().unwrap();
+    #[cfg(feature = "custom-profile")]
     let legacy = legacy_profile();
     for codec in ["none", "snappy", "gzip", "zstd"] {
         for dictionary in [false, true] {
@@ -95,7 +96,11 @@ fn original_and_empty_metadata_constructors_preserve_exact_footer_bytes() {
                 ..ParquetOptions::default()
             };
             let mut files = Vec::new();
-            for variant in 0..6 {
+            for variant in 0..if cfg!(feature = "custom-profile") {
+                6
+            } else {
+                4
+            } {
                 let file = path(&format!("empty-{codec}-{dictionary}-{variant}.parquet"));
                 let out = File::create(&file).unwrap();
                 let mut writer = match variant {
@@ -111,14 +116,17 @@ fn original_and_empty_metadata_constructors_preserve_exact_footer_bytes() {
                         profile,
                         Vec::new(),
                     ),
+                    #[cfg(feature = "custom-profile")]
                     4 => ParquetWriter::new_with_profile(out, batch.schema(), &options, &legacy),
-                    _ => ParquetWriter::new_with_profile_and_metadata(
+                    #[cfg(feature = "custom-profile")]
+                    5 => ParquetWriter::new_with_profile_and_metadata(
                         out,
                         batch.schema(),
                         &options,
                         &legacy,
                         Vec::new(),
                     ),
+                    _ => unreachable!(),
                 }
                 .unwrap();
                 writer.write(&batch).unwrap();
@@ -240,6 +248,7 @@ fn empty_and_all_null_timestamp_columns_remain_valid() {
     }
 }
 
+#[cfg(feature = "custom-profile")]
 fn legacy_profile() -> TargetProfile {
     let block = "[mappings.timestamp_micros_utc]\nsql = \"TIMESTAMP\"\nphysical = \"INT64\"\nlogical = \"TIMESTAMP(MICROS,true)\"\n";
     let text = tablekit_parquet::DEFAULT_PARQUET_PROFILE.replace(block, "");
@@ -247,6 +256,7 @@ fn legacy_profile() -> TargetProfile {
     TargetProfile::parse(&text).unwrap()
 }
 
+#[cfg(feature = "custom-profile")]
 #[test]
 fn legacy_profile_refuses_timestamp_use_before_writing() {
     let profile = legacy_profile();

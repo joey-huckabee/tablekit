@@ -83,6 +83,7 @@ fn types_and_values_read_back() {
     std::fs::remove_file(&path).unwrap();
 }
 
+#[cfg(feature = "custom-profile")]
 #[test]
 fn profile_widening_preserves_boundary_values_and_default_bytes() {
     use tablekit_parquet::{TargetProfile, write_file_with_profile};
