@@ -1,6 +1,8 @@
 //! Timestamp mappings must be exact and complete; no numeric fallback or unit inference.
 use tablekit::DataType;
-use tablekit_profile::{BUILTIN_TOML, TargetProfile, type_key};
+#[cfg(feature = "custom-profile")]
+use tablekit_profile::BUILTIN_TOML;
+use tablekit_profile::{TargetProfile, type_key};
 
 #[test]
 fn timestamp_mapping_is_explicit_and_strict() {
@@ -18,6 +20,10 @@ fn timestamp_mapping_is_explicit_and_strict() {
         (mapping.length, mapping.precision, mapping.scale),
         (None, None, None)
     );
+}
+#[cfg(feature = "custom-profile")]
+#[test]
+fn custom_timestamp_mapping_validation() {
     let block = "[mappings.timestamp_micros_utc]\nsql = \"TIMESTAMP\"\nphysical = \"INT64\"\nlogical = \"TIMESTAMP(MICROS,true)\"\n";
     assert!(BUILTIN_TOML.contains(block));
     let without = BUILTIN_TOML.replace(block, "");

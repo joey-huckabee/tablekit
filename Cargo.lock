@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "tablekit-parquet"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "parquet",
  "tablekit",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "tablekit-profile"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "tablekit",

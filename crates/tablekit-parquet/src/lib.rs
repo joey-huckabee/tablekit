@@ -46,6 +46,7 @@
 
 mod parallel;
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -62,7 +63,10 @@ use tablekit::{
     Batch, BatchWriter, Column, Field, Source, TableError, Text, Values, copy, unique_names,
     write_atomically,
 };
-pub use tablekit_profile::{BUILTIN_TOML as DEFAULT_PARQUET_PROFILE, TargetProfile};
+pub use tablekit_profile::{BUILTIN_TOML as DEFAULT_PARQUET_PROFILE, Profile, TargetProfile};
+use tablekit_profile::{
+    FieldIdPolicy, ParquetLogicalType as Logical, ParquetPhysicalType as Physical,
+};
 
 // These are byte-format markers, not the actual crate or repository version. Keep them
 // fixed across version bumps so unchanged schemas retain identical footer bytes.
@@ -127,6 +131,29 @@ impl Default for ParquetOptions {
     }
 }
 
+/// Constructor-time options for a generic target profile.
+#[derive(Default)]
+pub struct ParquetProfileOptions<'a> {
+    field_ids: Option<&'a [i32]>,
+    metadata: Vec<(String, String)>,
+}
+
+impl<'a> ParquetProfileOptions<'a> {
+    /// Supplies a complete field ID override in file schema order.
+    #[must_use]
+    pub fn with_field_ids(mut self, ids: &'a [i32]) -> Self {
+        self.field_ids = Some(ids);
+        self
+    }
+
+    /// Supplies ordered footer metadata, including duplicate and empty entries.
+    #[must_use]
+    pub fn with_metadata(mut self, metadata: Vec<(String, String)>) -> Self {
+        self.metadata = metadata;
+        self
+    }
+}
+
 // Keep the sink recoverable after Parquet has emitted and flushed its footer.
 struct Sink<W>(Option<W>);
 
@@ -167,8 +194,13 @@ impl<W: Write + Send> ParquetWriter<W> {
     /// [`TableError::NoColumns`], [`TableError::DuplicateName`] (Parquet needs unique
     /// names), or the Parquet writer refused the schema.
     pub fn new(out: W, schema: Vec<Field>, options: &ParquetOptions) -> Result<Self, TableError> {
-        let profile = TargetProfile::builtin().map_err(profile_error)?;
-        Self::new_with_profile(out, schema, options, profile)
+        Self::new_with_target(
+            out,
+            schema,
+            options,
+            Profile::builtin(),
+            ParquetProfileOptions::default(),
+        )
     }
 
     /// Starts a file using an explicit, already validated target profile.
@@ -212,8 +244,13 @@ impl<W: Write + Send> ParquetWriter<W> {
         options: &ParquetOptions,
         metadata: Vec<(String, String)>,
     ) -> Result<Self, TableError> {
-        let profile = TargetProfile::builtin().map_err(profile_error)?;
-        Self::new_with_profile_and_metadata(out, schema, options, profile, metadata)
+        Self::new_with_target(
+            out,
+            schema,
+            options,
+            Profile::builtin(),
+            ParquetProfileOptions::default().with_metadata(metadata),
+        )
     }
 
     /// Starts a file with a validated profile and the same metadata contract as
@@ -228,6 +265,26 @@ impl<W: Write + Send> ParquetWriter<W> {
         profile: &TargetProfile,
         metadata: Vec<(String, String)>,
     ) -> Result<Self, TableError> {
+        Self::new_with_target(
+            out,
+            schema,
+            options,
+            profile.profile(),
+            ParquetProfileOptions::default().with_metadata(metadata),
+        )
+    }
+
+    /// Starts a file using an application-independent profile.
+    ///
+    /// # Errors
+    /// The schema, options or explicit field IDs are invalid, or writing failed.
+    pub fn new_with_target(
+        out: W,
+        schema: Vec<Field>,
+        options: &ParquetOptions,
+        profile: &Profile,
+        config: ParquetProfileOptions<'_>,
+    ) -> Result<Self, TableError> {
         if options.data_page_bytes == 0 || options.write_batch_rows == 0 {
             return Err(TableError::Format(
                 "Parquet page size and write batch rows must be positive".into(),
@@ -237,9 +294,11 @@ impl<W: Write + Send> ParquetWriter<W> {
             return Err(TableError::NoColumns);
         }
         unique_names(&schema)?;
+        let ids = field_ids(profile.field_id_policy(), schema.len(), config.field_ids)?;
         let fields = schema
             .iter()
-            .map(|f| column_type(f, profile).map(Arc::new))
+            .zip(ids)
+            .map(|(field, id)| column_type(field, profile, id).map(Arc::new))
             .collect::<Result<Vec<_>, _>>()?;
         let root = Type::group_type_builder("schema")
             .with_fields(fields)
@@ -265,9 +324,10 @@ impl<W: Write + Send> ParquetWriter<W> {
             .set_data_page_size_limit(options.data_page_bytes)
             .set_write_batch_size(options.write_batch_rows)
             .set_created_by(created_by.to_owned());
-        if !metadata.is_empty() {
+        if !config.metadata.is_empty() {
             properties = properties.set_key_value_metadata(Some(
-                metadata
+                config
+                    .metadata
                     .into_iter()
                     .map(|(key, value)| KeyValue::new(key, Some(value)))
                     .collect(),
@@ -397,57 +457,100 @@ fn format_error(e: parquet::errors::ParquetError) -> TableError {
 
 /// The Parquet type of one column: optional, with the physical and logical types in the
 /// table above.
-fn column_type(field: &Field, profile: &TargetProfile) -> Result<Type, TableError> {
-    let mapping = profile.mapping(field.data_type).map_err(profile_error)?;
-    let physical = match mapping.physical.as_str() {
-        "BOOLEAN" => PhysicalType::BOOLEAN,
-        "INT32" => PhysicalType::INT32,
-        "INT64" => PhysicalType::INT64,
-        "FIXED_LEN_BYTE_ARRAY" => PhysicalType::FIXED_LEN_BYTE_ARRAY,
-        "FLOAT" => PhysicalType::FLOAT,
-        "DOUBLE" => PhysicalType::DOUBLE,
-        "BYTE_ARRAY" => PhysicalType::BYTE_ARRAY,
+fn column_type(field: &Field, profile: &Profile, id: Option<i32>) -> Result<Type, TableError> {
+    let mapping = profile
+        .mapping(field.data_type)
+        .map_err(profile_error)?
+        .parquet();
+    let physical = match mapping.physical() {
+        Physical::Boolean => PhysicalType::BOOLEAN,
+        Physical::Int32 => PhysicalType::INT32,
+        Physical::Int64 => PhysicalType::INT64,
+        Physical::FixedLenByteArray => PhysicalType::FIXED_LEN_BYTE_ARRAY,
+        Physical::Float => PhysicalType::FLOAT,
+        Physical::Double => PhysicalType::DOUBLE,
+        Physical::ByteArray => PhysicalType::BYTE_ARRAY,
         other => {
             return Err(TableError::Format(format!(
-                "unsupported physical type {other}"
+                "unsupported physical type {other:?}"
             )));
         }
     };
-    let logical = match mapping.logical.as_str() {
-        "NONE" => None,
-        "INTEGER(8,signed)" => Some(LogicalType::integer(8, true)),
-        "INTEGER(16,signed)" => Some(LogicalType::integer(16, true)),
-        "INTEGER(32,signed)" => Some(LogicalType::integer(32, true)),
-        "INTEGER(64,signed)" => Some(LogicalType::integer(64, true)),
-        "DECIMAL" => {
-            let (Some(scale), Some(precision)) = (mapping.scale, mapping.precision) else {
+    let logical = match mapping.logical() {
+        Logical::None => None,
+        Logical::SignedInteger(bits) => Some(LogicalType::integer(bits, true)),
+        Logical::Decimal => {
+            let (Some(scale), Some(precision)) = (mapping.scale(), mapping.precision()) else {
                 return Err(TableError::Format(
                     "decimal profile requires scale and precision".into(),
                 ));
             };
             Some(LogicalType::decimal(scale, precision))
         }
-        "STRING" => Some(LogicalType::String),
-        "TIMESTAMP(MICROS,true)" => Some(LogicalType::timestamp(true, TimeUnit::MICROS)),
+        Logical::String => Some(LogicalType::String),
+        Logical::TimestampMicrosUtc => Some(LogicalType::timestamp(true, TimeUnit::MICROS)),
         other => {
             return Err(TableError::Format(format!(
-                "unsupported logical type {other}"
+                "unsupported logical type {other:?}"
             )));
         }
     };
     let mut builder = Type::primitive_type_builder(&field.name, physical)
         .with_repetition(Repetition::OPTIONAL)
-        .with_logical_type(logical);
-    if let Some(length) = mapping.length {
+        .with_logical_type(logical)
+        .with_id(id);
+    if let Some(length) = mapping.fixed_length() {
         builder = builder.with_length(length);
     }
-    if let Some(precision) = mapping.precision {
+    if let Some(precision) = mapping.precision() {
         builder = builder.with_precision(precision);
     }
-    if let Some(scale) = mapping.scale {
+    if let Some(scale) = mapping.scale() {
         builder = builder.with_scale(scale);
     }
     builder.build().map_err(format_error)
+}
+
+fn field_ids(
+    policy: FieldIdPolicy,
+    count: usize,
+    supplied: Option<&[i32]>,
+) -> Result<Vec<Option<i32>>, TableError> {
+    match (policy, supplied) {
+        (FieldIdPolicy::Omit, None) => Ok(vec![None; count]),
+        (FieldIdPolicy::Sequential { max }, None) => {
+            let count = i32::try_from(count).map_err(|_| invalid_field_ids())?;
+            if count > max {
+                return Err(invalid_field_ids());
+            }
+            Ok((1..=count).map(Some).collect())
+        }
+        (FieldIdPolicy::Sequential { max }, Some(ids)) => {
+            if ids.len() != count {
+                return Err(invalid_field_ids());
+            }
+            let mut seen = HashSet::with_capacity(ids.len());
+            ids.iter()
+                .map(|&id| {
+                    if (1..=max).contains(&id) && seen.insert(id) {
+                        Ok(Some(id))
+                    } else {
+                        Err(invalid_field_ids())
+                    }
+                })
+                .collect()
+        }
+        _ => Err(TableError::Format(
+            "the target profile does not support explicit Parquet field IDs".into(),
+        )),
+    }
+}
+
+#[cold]
+fn invalid_field_ids() -> TableError {
+    TableError::Format(
+        "Parquet field IDs must cover the schema exactly and be unique and in range".into(),
+    )
 }
 
 #[cold]
@@ -711,6 +814,25 @@ pub fn write_to(
 /// See [`write_to`]; or the file could not be written.
 pub fn write_file(path: &Path, batch: &Batch, options: &ParquetOptions) -> Result<u64, TableError> {
     write_atomically(path, |out| write_to(out, batch, options))
+}
+
+/// Writes one row group with a generic profile and atomically replaces the destination.
+///
+/// # Errors
+/// The schema or options are invalid, or writing the file failed.
+pub fn write_file_with_target(
+    path: &Path,
+    batch: &Batch,
+    options: &ParquetOptions,
+    profile: &Profile,
+    config: ParquetProfileOptions<'_>,
+) -> Result<u64, TableError> {
+    write_atomically(path, |out| {
+        let mut writer =
+            ParquetWriter::new_with_target(out, batch.schema(), options, profile, config)?;
+        writer.write(batch)?;
+        writer.finish().map(|(_, rows)| rows)
+    })
 }
 
 /// Writes a batch using the explicit target profile, without sampling any values.

@@ -42,8 +42,8 @@ flowchart TB
     SCHEMA -->|file schema| PQ_BATCH
   end
 
-  TOML["Bundled profile TOML"]
-  PROFILE["tablekit-profile/src/lib.rs<br/>TargetProfile::mapping"]
+  TOML["Built-in Rust mappings or custom TOML"]
+  PROFILE["tablekit-profile/src/lib.rs<br/>Profile::mapping"]
   BUFFER["Caller-owned CSV buffer"]
   SINK["Write sink<br/>or a temporary file via write_atomically"]
 
@@ -52,7 +52,7 @@ flowchart TB
   DECODE -->|passes borrowed values or writes cells| CSV_ROW
   BATCH --> CSV_BATCH
   BATCH --> PQ_BATCH
-  TOML -->|parsed and validated by| PROFILE
+  TOML -->|supplies mappings| PROFILE
   PROFILE -->|physical and logical types| SCHEMA
   CSV_BATCH --> SINK
   PQ_BATCH --> SINK
@@ -74,7 +74,7 @@ The helper finishes the writer after the source is exhausted.
 | [tablekit-csv/src/float.rs](../crates/tablekit-csv/src/float.rs) | Implements the finite float formatting helpers called by the CSV encoder. |
 | [tablekit-parquet/src/lib.rs](../crates/tablekit-parquet/src/lib.rs) | Builds the file schema from `Field`s and profile mappings, then encodes each batch as one row group. |
 | [tablekit-profile/src/lib.rs](../crates/tablekit-profile/src/lib.rs) | Loads and validates profiles. The Parquet writer uses the type mappings, and an application SQL generator can also use the SQL types and templates. See [PROFILES.md](PROFILES.md). |
-| [Bundled profile TOML](../crates/tablekit-profile/profiles/cloudera-impala-hive-v1.toml) | Supplies the default target mapping. [tablekit-profile/build.rs](../crates/tablekit-profile/build.rs) reads the same file at build time to generate the profile crate's compatibility constants. |
+| [Optional TOML loader](../crates/tablekit-profile/src/custom.rs) | Validates caller-provided Impala-compatible mappings when enabled with `custom-profile`. The bundled TOML is an example. Built-ins are Rust data. |
 
 The model crate has no dependencies. The CSV writer uses the model. The Parquet writer uses
 the model and the profile crate, and the profile crate uses the model's `DataType`. The

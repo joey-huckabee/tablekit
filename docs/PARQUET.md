@@ -70,6 +70,26 @@ names. tablekit doesn't know any table; the tool that builds the batch chooses n
 order. A caller that emits SQL should use the same column names/order and identifier policy
 as its Parquet schema. Tablekit does not rename application columns to match external DDL.
 
+## Iceberg target
+
+Select `iceberg-lakehouse-v1` explicitly through the generic profile API. The table
+above describes the default Impala target. Iceberg writes these physical and logical types:
+
+| Source | Parquet representation |
+|---|---|
+| Bool | BOOLEAN |
+| I8, I16, U8, U16, I32 | INT32 without an integer annotation |
+| I64, U32 | INT64 without an integer annotation |
+| U64 | FIXED_LEN_BYTE_ARRAY(9), DECIMAL(20,0) |
+| F32, F64 | FLOAT and DOUBLE, respectively |
+| Text | BYTE_ARRAY with STRING annotation |
+| TimestampMicrosUtc | INT64 with TIMESTAMP(MICROS, true) annotation |
+
+The Iceberg profile emits field IDs, starting at 1 in schema order by default.
+Supply explicit IDs matching an existing table's schema. The file writer emits
+data files. The application owns catalog registration and partition values.
+See [PROFILES.md](PROFILES.md) for the override validation and Trino dialect.
+
 ## Writer controls
 
 Compression, dictionary encoding, data page size and encoder batch size belong to

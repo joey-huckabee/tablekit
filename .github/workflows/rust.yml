@@ -86,3 +86,23 @@ jobs:
       - name: Build every crate from its package contents
         if: matrix.os == 'ubuntu-24.04' && matrix.rust == 'stable'
         run: python3 .github/scripts/check-packages.py
+
+      - name: Check default profile dependencies
+        if: matrix.os == 'ubuntu-24.04' && matrix.rust == 'stable'
+        run: |
+          for crate in tablekit-profile tablekit-parquet; do
+            cargo tree --locked -p "$crate" -e normal,build,dev --prefix none --format '{p}' > "${RUNNER_TEMP}/profile-tree.txt"
+            if grep -E '^(toml[^ ]*|serde[^ ]*) ' "${RUNNER_TEMP}/profile-tree.txt"; then
+              exit 1
+            fi
+          done
+
+      - name: Test custom profiles
+        if: matrix.os == 'ubuntu-24.04'
+        run: cargo +${{ matrix.rust }} test --locked --workspace --features tablekit-parquet/custom-profile
+
+      - name: Check custom profile docs and package contents
+        if: matrix.os == 'ubuntu-24.04' && matrix.rust == 'stable'
+        run: |
+          cargo doc --locked --workspace --no-deps --features tablekit-parquet/custom-profile
+          python3 .github/scripts/check-packages.py --features tablekit-parquet/custom-profile

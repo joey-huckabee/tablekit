@@ -43,7 +43,8 @@ def main() -> int:
                 shutil.copy2(crate / rel, dest / rel)
         target = ROOT / "target" / "package-check"
         result = subprocess.run(
-            ["cargo", "build", "--locked", "--workspace", "--target-dir", str(target)], cwd=copy
+            ["cargo", "build", "--locked", "--workspace", "--target-dir", str(target), *sys.argv[1:]],
+            cwd=copy,
         )
     if result.returncode:
         print("check-packages: a crate does not build from its package contents", file=sys.stderr)

@@ -12,6 +12,20 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+## [0.11.0]
+
+- Add `Profile::builtin`, `Profile::lookup`, `Profile::mapping`, `Profile::dialect`,
+  `Profile::identifier_rules` and `Profile::field_id_policy`. Stable built-in IDs are
+  `cloudera-impala-hive-v1` and `iceberg-lakehouse-v1`. Impala remains the default.
+- Add `ParquetWriter::new_with_target`, `ParquetProfileOptions` and `write_file_with_target`.
+  Iceberg uses sequential field IDs or a complete caller override. See
+  [PROFILES.md](docs/PROFILES.md) for the default-feature example and stable mapping contract.
+- Custom TOML loading requires the non-default `custom-profile` feature. Version 2 profiles
+  contain generic mappings and dialect policy. Applications supply database prefixes,
+  templates, record columns and partition declarations through their own configuration.
+- `tablekit-profile` advances to 0.8.0 and `tablekit-parquet` to 0.11.0.
+  Existing Impala output bytes remain unchanged.
+
 ## [0.10.0]
 
 - Reuse bounded conversion scratch, borrow dense primitive input and share
