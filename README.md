@@ -23,25 +23,25 @@ current compatibility restrictions.
 |---|---|
 | `tablekit` | The table model: named, typed columns, missing values, batches; writing a file whole or not at all |
 | `tablekit-csv` | CSV, as pandas writes it by default ([docs/CSV-FORMAT.md](docs/CSV-FORMAT.md)) |
-| `tablekit-parquet` | Parquet, with Impala's types ([docs/PARQUET.md](docs/PARQUET.md)) |
+| `tablekit-parquet` | Parquet with Impala/Hive and Iceberg mappings ([docs/PARQUET.md](docs/PARQUET.md)) |
 | `tablekit-profile` | Shared SQL and Parquet mappings with opt-in custom TOML ([docs/PROFILES.md](docs/PROFILES.md)) |
 
 | Document | What it covers |
 |---|---|
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How source files and interfaces work together to write a table |
 | [docs/CSV-FORMAT.md](docs/CSV-FORMAT.md) | Every rule of the CSV output, its options, and where it differs from pandas |
-| [docs/PARQUET.md](docs/PARQUET.md) | The Parquet types and file layout, and column names for Impala |
+| [docs/PARQUET.md](docs/PARQUET.md) | Parquet types, file layout and writer controls for Impala/Hive and Iceberg |
 | [ROADMAP.md](ROADMAP.md) | What comes next |
 | [AGENTS.md](AGENTS.md) | The rules for working in this repository |
 | `cargo doc --open` | The API, with runnable examples |
 
 ## Crate versions and compatibility
 
-The v0.12.0 workspace uses model/tablekit 0.7.0, `tablekit-csv` 0.8.0,
-`tablekit-profile` 0.8.0 and `tablekit-parquet` 0.12.0. Existing schemas retain the
-`tablekit 0.8.0` Parquet byte-compatibility format marker, distinct from crate/repository
-versions. Timestamp schemas
-use `tablekit 0.9.0`. See [UTC timestamps and file metadata](docs/UTC-TIMESTAMPS-METADATA.md)
+The v0.12.1 workspace uses model/tablekit 0.7.1, `tablekit-csv` 0.8.1,
+`tablekit-profile` 0.8.0 and `tablekit-parquet` 0.12.1. Parquet schemas without UTC
+timestamps keep the frozen `tablekit 0.8.0` format marker. Schemas with UTC timestamps use
+`tablekit 0.9.0`. Both markers apply independently of the selected profile and crate version.
+See [UTC timestamps and file metadata](docs/UTC-TIMESTAMPS-METADATA.md)
 for enum/profile migration and CSV refusal. Since CSV 0.7.0, exhaustive `CsvOptions` literals
 need `cell_formats`
 or `..CsvOptions::default()`. See [CHANGELOG.md](CHANGELOG.md),

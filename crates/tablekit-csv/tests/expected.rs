@@ -235,7 +235,7 @@ fn files_are_written_whole_or_not_at_all() {
         std::fs::read(&path).unwrap(),
         std::fs::read(expected("table.csv")).unwrap()
     );
-    assert!(!tablekit::temporary_path(&path).exists());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
     // A failed write leaves the earlier file as it was, and no temporary file.
     let failed = tablekit::write_atomically(&path, |out| {
@@ -247,8 +247,9 @@ fn files_are_written_whole_or_not_at_all() {
         std::fs::read(&path).unwrap(),
         std::fs::read(expected("table.csv")).unwrap()
     );
-    assert!(!tablekit::temporary_path(&path).exists());
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 /// Gives `table()` one row at a time.

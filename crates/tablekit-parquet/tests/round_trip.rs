@@ -235,12 +235,14 @@ fn names_must_be_unique() {
         Column::new("a", Values::I32(vec![2])),
     ])
     .unwrap();
-    let path = dir().join("dupes.parquet");
+    let dir = dir().join("duplicate-names");
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("dupes.parquet");
     let e = write_file(&path, &batch, &ParquetOptions::default()).unwrap_err();
     assert!(
         matches!(e, TableError::DuplicateName(ref n) if n == "a"),
         "{e}"
     );
     assert!(!path.exists());
-    assert!(!tablekit::temporary_path(&path).exists());
+    std::fs::remove_dir(dir).unwrap();
 }

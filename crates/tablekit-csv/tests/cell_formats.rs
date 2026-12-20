@@ -965,8 +965,8 @@ fn file_and_source_writers_honour_formats_byte_for_byte() {
         };
         assert_eq!(count.unwrap(), 10);
         assert_eq!(std::fs::read(&path).unwrap(), expected());
-        assert!(!tablekit::temporary_path(&path).exists());
         std::fs::remove_file(path).unwrap();
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
     }
     std::fs::remove_dir(dir).unwrap();
 }

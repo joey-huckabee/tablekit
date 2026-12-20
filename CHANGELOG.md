@@ -12,6 +12,48 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-20
+
+### Fixed
+
+- Reserve an exclusive sibling temporary file for each atomic write. Failed or unwound
+  writers clean up their own staging file. Competing successful writes each replace the
+  target with a complete file. `temporary_path` still returns the legacy naming convention.
+  A process killed before cleanup can leave a sibling named `.tablekit-<pid>-<counter>.tmp`,
+  or `_tablekit-<pid>-<counter>.tmp` if the target name begins with a dot. The numbers
+  identify the process and its staging counter. A target path with no file name returns
+  an I/O error with kind `InvalidInput`.
+- `CsvWriter` returns the original sink write error and rejects subsequent writes and
+  finish without touching the sink. Format errors and callback cancellation remain
+  recoverable.
+- Correct Parquet and profile documentation and add Markdown link and heading checks.
+
+### CSV qualification
+
+- Two series of 30 paired runs on Linux ARM64 with Rust 1.99.1 compared v0.12.0
+  with this writer on 300,000 invented rows, default options and an in-memory
+  sink. Each output was byte-identical. Median times in ms (base → patch)
+  were 28.81 → 29.63 and 28.74 → 29.16 for `write_row`, 23.82 → 23.85
+  and 23.82 → 23.85 for `write_row_with`, and 27.93 → 27.87 and
+  27.98 → 27.91 for `write` with one batch.
+- The median paired `write_row` changes were +1.83% and +0.89%, with observed
+  pair ranges of −2.57% to +4.16% and −2.64% to +4.18%. Both 95% bootstrap
+  intervals for the paired median included zero. The wall-time result for
+  that path is inconclusive.
+- On Ubuntu WSL x86-64 with Rust 1.98.1 and Callgrind 3.22.0, instruction
+  collection covered the render function and its callees for 900,000 rows per
+  invocation. Both repeats measured 1,165,159,378 → 1,166,959,429 instructions
+  for `write_row` (+0.1545%, about 2 per row), 965,824,927 → 968,525,029
+  for `write_row_with` (+0.2796%, about 3 per row), and
+  1,127,494,569 → 1,127,494,582 for `CsvWriter::write` (+13).
+- Two x86-64 wall-time series of 40 paired `write_row` runs measured median
+  changes of −3.45% [−4.74%, −1.45%] and −1.39% [−5.67%, +0.13%], with 95%
+  bootstrap intervals. Results were mixed across hosts and inconclusive overall.
+  These trials do not support a throughput claim.
+- The release coordinator applies the README's “slower” rule to elapsed time.
+  Instruction counts are a separate reporting requirement and are reported above.
+  These trials did not establish an elapsed-time slowdown. No waiver was used.
+
 ## [0.12.0]
 
 - Add `RowGroupSizer` and `RowDecision` for application-controlled row-group
@@ -37,11 +79,48 @@ are recorded separately where available.
 - Add `ParquetWriter::new_with_target`, `ParquetProfileOptions` and `write_file_with_target`.
   Iceberg uses sequential field IDs or a complete caller override. See
   [PROFILES.md](docs/PROFILES.md) for the default-feature example and stable mapping contract.
-- Custom TOML loading requires the non-default `custom-profile` feature. Version 2 profiles
-  contain generic mappings and dialect policy. Applications supply database prefixes,
-  templates, record columns and partition declarations through their own configuration.
 - `tablekit-profile` advances to 0.8.0 and `tablekit-parquet` to 0.11.0.
   Existing Impala output bytes remain unchanged.
+
+### Changed (breaking)
+
+- `TargetProfile::parse` and `TargetProfile::load` require the non-default
+  `custom-profile` feature on `tablekit-profile` or its forwarding
+  feature on `tablekit-parquet`.
+- The parser rejects `schema_version = 1`. Version 2 requires a nonempty `id` and
+  `dialect = "impala-hive"`. Move the optional identifier limit to top-level
+  `max_identifier_bytes` (1–128) and retain the existing type mapping tables.
+- Removed `TargetProfile::sql()`, `TargetProfile::select_partitions()`, `SqlProfile`,
+  `SqlColumn`, `CommentTemplates`, `BUILTIN_RECORD_COLUMNS` and
+  `BUILTIN_PARTITION_COLUMNS`. Move database prefixes, templates, record columns
+  and partition declarations to the consuming project's configuration.
+
+Version 1 application settings, with the mapping tables omitted:
+
+```toml
+schema_version = 1
+id = "example"
+
+[sql]
+database_prefix = "app_"
+max_identifier = 96
+```
+
+Version 2 Tablekit settings, with the same mapping tables omitted:
+
+```toml
+schema_version = 2
+id = "example"
+dialect = "impala-hive"
+max_identifier_bytes = 96
+```
+
+Enable parsing on the dependency you use. For a caller using the Parquet reexports:
+
+```toml
+[dependencies]
+tablekit-parquet = { path = "../tablekit/crates/tablekit-parquet", features = ["custom-profile"] }
+```
 
 ## [0.10.0]
 

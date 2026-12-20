@@ -12,18 +12,18 @@ pairs. It does not change any existing column's meaning or interpret source cloc
   conversion. Consumers must check their reader/database's supported range.
 - Parquet physical INT64, logical TIMESTAMP with MICROS and `isAdjustedToUTC=true`, never
   INT96. The profile SQL type is TIMESTAMP. Existing I64 and record_time mappings stay put.
-- Legacy custom profiles retain their 12 required mappings and remain valid for existing
-  schemas. Timestamp use requires the optional exact `timestamp_micros_utc` entry in
-  [PROFILES.md](PROFILES.md#timestamp-mapping-migration-profile-070); absence returns an
-  explicit error, never a fallback. A supplied timestamp entry with other units/UTC flags,
+- Since v0.11.0, parsing custom profiles requires the non-default `custom-profile`
+  feature and schema version 2. Migrated profiles supply the 12 legacy mappings.
+  Timestamp use requires the optional exact `timestamp_micros_utc` entry.
+  See [Custom TOML](PROFILES.md#custom-toml). A missing entry returns an explicit
+  error. A supplied timestamp entry with other units/UTC flags,
   INT96, numeric aliases or decimal fields is refused at profile parsing.
 - CSV refuses this schema with `TableError::Format` before sink output or file creation.
   Callers may render their own text into an existing Text column. No date formatting is added.
 
 ## File metadata API
 
-Existing `ParquetWriter::new`/`new_with_profile`, `ParquetOptions`, write helpers and
-`finish() -> Result<u64, TableError>` are retained. The new constructors are:
+The 0.9.0 metadata constructors extend `ParquetWriter::new` and `new_with_profile`:
 
 ```text
 ParquetWriter::new_with_metadata(out, schema, &options, Vec<(String, String)>)
@@ -36,7 +36,8 @@ No key is special or injected. Empty input does not set `Some(empty)` footer met
 it takes the original `None` path and preserves existing file bytes. All rows/groups share
 the same file metadata. Consumers using a dictionary/map can lose pair order/duplicates.
 The constructor's Rustdoc has a runnable example. For atomic files, create the writer inside
-`tablekit::write_atomically`; no extra finish-returning-output API is introduced.
+`tablekit::write_atomically` and finish it inside the callback. Since v0.10.0,
+`ParquetWriter::finish()` returns `(sink, rows)`. The file helpers return the row count.
 
 ## Versions and legacy compatibility
 

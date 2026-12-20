@@ -8,7 +8,7 @@ application data or configured credentials.
 
 | Runner | Toolchain | Checks |
 |---|---|---|
-| `ubuntu-24.04` (x64) | stable | Formatting; Clippy on every workspace target with warnings denied; workspace docs with warnings denied; release unit, integration, expected-file and documentation tests |
+| `ubuntu-24.04` (x64) | stable | Formatting; Clippy on every workspace target with warnings denied; workspace docs with warnings denied; Markdown links and heading anchors; release unit, integration, expected-file and documentation tests |
 | `windows-2025` (x64 MSVC) | stable | The same release tests, including documentation examples, CSV bytes and atomic file behavior |
 | `ubuntu-24.04` (x64) | 1.88.0 | Build every workspace target; debug unit, integration, expected-file and documentation tests |
 
@@ -18,7 +18,8 @@ and Cargo versions. Update the MSRV cell and the local commands together if the 
 `rust-version` changes. Formatting and Clippy run once, on stable Linux, to avoid duplicate
 checks. `cargo test --workspace` includes doctests; `--all-targets` would omit them.
 
-There are four workspace crates and no optional crate features. The Parquet dependency
+There are four workspace crates. Custom profile parsing is opt-in on the profile and
+Parquet crates. The Parquet dependency
 disables its default/Arrow features and explicitly enables Snappy, Rust-backend gzip and
 Zstandard. These are exercised by the existing compression round-trip tests. Zstandard's
 native build uses the hosted runner's C toolchain (MSVC on Windows); no system compression
@@ -60,16 +61,16 @@ version 0.20.2. This development tool adds no project dependency.
 
 ### Parquet 60.2.0 migration
 
-The 0.8.0 candidate uses Rust 1.88, exact Parquet 60.2.0 without Arrow, and the same
-Snappy/gzip/Zstandard feature selection. Its lockfile selects zstd 0.14.5, zstd-safe 8.4.0
+The 0.8.0 migration moved to Rust 1.88 and exact Parquet 60.2.0 without Arrow, keeping the
+Snappy/gzip/Zstandard feature selection. The current lockfile selects zstd 0.14.5, zstd-safe 8.4.0
 and zstd-sys 2.2.0+zstd.1.6.0. Parquet 60.2.0 fixes `RUSTSEC-2026-0595`; Chrono remains
 subject to the narrow acceptance above. See [PARQUET-080-VALIDATION.md](PARQUET-080-VALIDATION.md)
 for the graph/output evidence and consumer migration limits. Consumer lockfiles are resolved
-independently; historical 0.13/7.x commands below do not describe this candidate's graph.
+independently. The 0.13/7.x commands below apply only to the historical graph.
 
 ### Zstandard security update and consumer lockfiles
 
-Historical context for the 0.7.0 update; the current 0.8.0 graph is described above.
+Historical context for the 0.7.0 update. See the section above for the current graph.
 
 The 0.7.0 workspace lockfile selected `zstd 0.13.4` and `zstd-safe 7.4.0`, fixing
 `RUSTSEC-2026-0391` and `RUSTSEC-2026-0395` through `RUSTSEC-2026-0406`. The
