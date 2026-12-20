@@ -12,7 +12,7 @@ are recorded separately where available.
 
 ## [Unreleased]
 
-## [0.12.1] - Prepared 2026-12-20
+## [0.12.1] - 2026-12-20
 
 ### Fixed
 
@@ -39,7 +39,20 @@ are recorded separately where available.
 - The median paired `write_row` changes were +1.83% and +0.89%, with observed
   pair ranges of −2.57% to +4.16% and −2.64% to +4.18%. Both 95% bootstrap
   intervals for the paired median included zero. The wall-time result for
-  that path is inconclusive. Callgrind instruction counts were unavailable.
+  that path is inconclusive.
+- On Ubuntu WSL x86-64 with Rust 1.98.1 and Callgrind 3.22.0, instruction
+  collection covered the render function and its callees for 900,000 rows per
+  invocation. Both repeats measured 1,165,159,378 → 1,166,959,429 instructions
+  for `write_row` (+0.1545%, about 2 per row), 965,824,927 → 968,525,029
+  for `write_row_with` (+0.2796%, about 3 per row), and
+  1,127,494,569 → 1,127,494,582 for `CsvWriter::write` (+13).
+- Two x86-64 wall-time series of 40 paired `write_row` runs measured median
+  changes of −3.45% [−4.74%, −1.45%] and −1.39% [−5.67%, +0.13%], with 95%
+  bootstrap intervals. Results were mixed across hosts and inconclusive overall.
+  These trials do not support a throughput claim.
+- The release coordinator applies the README's “slower” rule to elapsed time.
+  Instruction counts are a separate reporting requirement and are reported above.
+  These trials did not establish an elapsed-time slowdown. No waiver was used.
 
 ## [0.12.0]
 
