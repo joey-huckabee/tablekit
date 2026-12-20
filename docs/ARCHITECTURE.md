@@ -63,7 +63,9 @@ The application provides column names, types and missing-value information when 
 `Batch`. Streaming helpers call `Source::schema` to open the writer, then `tablekit::copy`
 pulls each `Batch` through `Source::next_batch` and calls `BatchWriter::write_batch`.
 `CsvWriter` and `ParquetWriter` each delegate that trait method to their own `write` method.
-The helper finishes the writer after the source is exhausted.
+The helper finishes the writer after the source is exhausted. Parquet producers can use
+[RowGroupSizer](PARQUET.md#byte-targeted-row-groups) before building each batch to choose
+where to cut it.
 
 ## Crates and boundaries
 
