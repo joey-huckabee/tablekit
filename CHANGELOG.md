@@ -12,6 +12,23 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+## [0.12.0]
+
+- Add `RowGroupSizer` and `RowDecision` for application-controlled row-group
+  cuts before appending a row. The uncompressed estimate accounts for the
+  selected profile's physical widths, definition levels and present text bytes.
+- The sizer supports an optional row cap and reports oversized singleton rows.
+  Existing writer calls still form one row group per batch. The Parquet crate
+  advances to 0.12.0.
+- See [PARQUET.md](docs/PARQUET.md) for the sizing API and its memory limits.
+
+- In seven interleaved synthetic writes of 67,000 mixed rows, a 32 KiB estimate
+  target changed 17 fixed groups to 94 groups, with median write time increasing
+  from 9.03 to 11.32 ms. The text-heavy workload changed 17 groups to 324 and
+  increased median write time from 12.48 to 21.58 ms. The measurements include
+  batch construction and use a counting sink. Smaller groups can cost time and
+  compressed bytes.
+
 ## [0.11.0]
 
 - Add `Profile::builtin`, `Profile::lookup`, `Profile::mapping`, `Profile::dialect`,

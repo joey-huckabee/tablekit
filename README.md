@@ -37,8 +37,8 @@ current compatibility restrictions.
 
 ## Crate versions and compatibility
 
-The v0.11.0 workspace uses model/tablekit 0.7.0, `tablekit-csv` 0.8.0,
-`tablekit-profile` 0.8.0 and `tablekit-parquet` 0.11.0. Existing schemas retain the
+The v0.12.0 workspace uses model/tablekit 0.7.0, `tablekit-csv` 0.8.0,
+`tablekit-profile` 0.8.0 and `tablekit-parquet` 0.12.0. Existing schemas retain the
 `tablekit 0.8.0` Parquet byte-compatibility format marker, distinct from crate/repository
 versions. Timestamp schemas
 use `tablekit 0.9.0`. See [UTC timestamps and file metadata](docs/UTC-TIMESTAMPS-METADATA.md)
@@ -87,6 +87,9 @@ on any error, `CsvFormat::begin_row_unguarded` drops the rollback of an
 unfinished row and its cost ([docs/ROW-WRITER-GUARD.md](docs/ROW-WRITER-GUARD.md)). A column
 can be written in hexadecimal or with fixed decimals (`CsvOptions::cell_formats`,
 [docs/CSV-FORMAT.md](docs/CSV-FORMAT.md#cell-formats)).
+
+To choose Parquet row-group cuts before buffering each row, use
+[`RowGroupSizer`](docs/PARQUET.md#byte-targeted-row-groups).
 
 Every change that touches the writing path is measured against what it replaces, A against
 B on the same input, byte-identical output, wall time and callgrind instruction counts; a

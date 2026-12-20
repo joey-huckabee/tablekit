@@ -125,6 +125,31 @@ coercions. Selecting a codec does not establish acceptance by a particular clust
 Adding `data_page_bytes` and `write_batch_rows` extends the Rust options struct; callers
 that construct every field should add them or use `..ParquetOptions::default()`.
 
+## Byte-targeted row groups
+
+Applications that build a batch from incoming rows can use
+`RowGroupSizer::new(schema, profile, target_bytes, max_rows)` to estimate group size
+before copying a row into column buffers. The target and optional row cap are positive.
+Use the same profile for the estimator and the writer.
+
+Each cell costs two bytes for its definition level. Present values add their physical
+width, with one byte for a boolean and a four-byte length plus UTF-8 bytes for text.
+Missing cells add no value bytes. Empty present text still costs its length prefix.
+This is a checked, deterministic uncompressed estimate. It does not predict compressed
+file size.
+
+- `Accepted` counts the row. Append it to the current batch.
+- `FlushBefore` leaves the estimate unchanged. Write the completed batch, call `reset`
+  and retry the same row.
+- `OversizedSingleRow` counts the row in an empty group. Write it alone or discard it
+  and reset the estimator.
+
+`estimate_batch` estimates a materialized batch without changing the current group.
+Its result can guide caller re-batching, but the input batch is already resident.
+Ordinary groups respect the estimate. Actual memory also includes caller-owned
+buffer capacity, conversion and codec scratch, and accumulated indexes and footer
+metadata. Existing writers keep one row group per batch, including empty batches.
+
 ## 0.8.0 dependency migration
 
 The 0.8.0 release candidate uses Parquet 60.2.0 and requires Rust 1.88. The model, column

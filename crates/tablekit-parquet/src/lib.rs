@@ -45,6 +45,9 @@
 )]
 
 mod parallel;
+mod sizing;
+
+pub use sizing::{RowDecision, RowGroupSizer};
 
 use std::collections::HashSet;
 use std::io::Write;

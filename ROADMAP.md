@@ -43,9 +43,10 @@ this library. No concurrent engine or scheduling API is implemented yet.
 
 ## Parquet row groups from small batches
 
-`ParquetWriter` currently writes one row group per batch. Sources with small batches can
-produce small row groups. Investigate gathering batches up to a target row or byte count,
-with a defined memory limit, and measure the resulting read/write trade-offs.
+`ParquetWriter` writes one row group per batch. Streaming callers can use
+`RowGroupSizer` to cut a batch on estimated bytes or rows before buffering more input.
+Write-side coalescing of already materialized small batches remains a separate design
+with its own memory and read/write trade-offs.
 
 ## Fewer copies
 
