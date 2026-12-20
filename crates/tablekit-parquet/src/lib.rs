@@ -44,7 +44,10 @@
     )
 )]
 
+mod parallel;
+
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -152,6 +155,8 @@ pub struct ParquetWriter<W: Write + Send> {
     rows: u64,
     dictionary: bool,
     scratch: Scratch,
+    column_workers: NonZeroUsize,
+    failed: bool,
 }
 
 impl<W: Write + Send> ParquetWriter<W> {
@@ -278,7 +283,19 @@ impl<W: Write + Send> ParquetWriter<W> {
             rows: 0,
             dictionary: options.dictionary,
             scratch: Scratch::default(),
+            column_workers: NonZeroUsize::MIN,
+            failed: false,
         })
+    }
+
+    /// Chooses the maximum column workers per row group. The default is one.
+    ///
+    /// Parallel encoding uses one worker per active column and caps the width to the
+    /// schema's column count. Empty batches use the serial path.
+    #[must_use]
+    pub fn with_column_workers(mut self, count: NonZeroUsize) -> Self {
+        self.column_workers = count;
+        self
     }
 
     /// Appends `batch` as one row group.
@@ -288,6 +305,9 @@ impl<W: Write + Send> ParquetWriter<W> {
     /// [`TableError::SchemaMismatch`] if its columns differ from the file's, or writing
     /// failed.
     pub fn write(&mut self, batch: &Batch) -> Result<(), TableError> {
+        if self.failed {
+            return Err(failed_writer());
+        }
         let found = batch.schema();
         if found != self.schema {
             return Err(TableError::SchemaMismatch {
@@ -295,6 +315,31 @@ impl<W: Write + Send> ParquetWriter<W> {
                 found,
             });
         }
+        let result = self.write_group(batch);
+        self.failed = result.is_err();
+        result?;
+        self.rows += batch.rows() as u64;
+        Ok(())
+    }
+
+    fn write_group(&mut self, batch: &Batch) -> Result<(), TableError> {
+        let workers = self.column_workers.get().min(batch.columns().len());
+        if workers > 1 && batch.rows() > 0 {
+            let descriptors = self.writer.schema_descr().columns().to_vec();
+            let properties = Arc::clone(self.writer.properties());
+            let mut group = self.writer.next_row_group().map_err(format_error)?;
+            parallel::write_columns(
+                &mut group,
+                batch.columns(),
+                &descriptors,
+                &properties,
+                self.dictionary,
+                workers,
+            )?;
+            group.close().map_err(format_error)?;
+            return Ok(());
+        }
+
         let mut group = self.writer.next_row_group().map_err(format_error)?;
         for column in batch.columns() {
             let Some(mut chunk) = group.next_column().map_err(format_error)? else {
@@ -302,21 +347,11 @@ impl<W: Write + Send> ParquetWriter<W> {
                     "fewer Parquet columns than table columns".into(),
                 ));
             };
-            let rows = column.values().len();
-            if column.has_missing() {
-                self.scratch
-                    .levels
-                    .extend((0..rows).map(|r| i16::from(column.is_present(r))));
-            } else {
-                self.scratch.levels.resize(rows, 1);
-            }
-            let result = write_column(chunk.untyped(), column, self.dictionary, &mut self.scratch);
-            clear_scratch(&mut self.scratch.levels);
-            result?;
+            self.scratch
+                .write(chunk.untyped(), column, self.dictionary)?;
             chunk.close().map_err(format_error)?;
         }
         group.close().map_err(format_error)?;
-        self.rows += batch.rows() as u64;
         Ok(())
     }
 
@@ -327,6 +362,9 @@ impl<W: Write + Send> ParquetWriter<W> {
     ///
     /// Writing failed.
     pub fn finish(mut self) -> Result<(W, u64), TableError> {
+        if self.failed {
+            return Err(failed_writer());
+        }
         self.writer.finish().map_err(format_error)?;
         let sink = self.writer.inner_mut().0.take().ok_or_else(missing_sink)?;
         Ok((sink, self.rows))
@@ -337,6 +375,11 @@ impl<W: Write + Send> BatchWriter for ParquetWriter<W> {
     fn write_batch(&mut self, batch: &Batch) -> Result<(), TableError> {
         self.write(batch)
     }
+}
+
+#[cold]
+fn failed_writer() -> TableError {
+    TableError::Format("Parquet writer cannot continue after a row group failed".into())
 }
 
 #[cold]
@@ -427,6 +470,26 @@ struct Scratch {
     double: Vec<f64>,
     text: Vec<ByteArray>,
     decimal: Vec<FixedLenByteArray>,
+}
+
+impl Scratch {
+    fn write(
+        &mut self,
+        chunk: &mut ColumnWriter<'_>,
+        column: &Column,
+        dictionary: bool,
+    ) -> Result<(), TableError> {
+        let rows = column.values().len();
+        if column.has_missing() {
+            self.levels
+                .extend((0..rows).map(|r| i16::from(column.is_present(r))));
+        } else {
+            self.levels.resize(rows, 1);
+        }
+        let result = write_column(chunk, column, dictionary, self);
+        clear_scratch(&mut self.levels);
+        result
+    }
 }
 
 fn clear_scratch<T>(buffer: &mut Vec<T>) {

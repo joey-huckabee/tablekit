@@ -12,7 +12,18 @@ are recorded separately where available.
 
 ## [Unreleased]
 
-### 0.9.0 candidate — UTC microseconds and Parquet file metadata
+## [0.10.0]
+
+- Reuse bounded conversion scratch, borrow dense primitive input and share
+  owned text and decimal payloads. The serial writer preserves existing output.
+- Add opt-in column workers through `ParquetWriter::with_column_workers`.
+  Columns are written in schema order. The default is one worker.
+- `ParquetWriter::finish()` now returns `(output, rows)`. File and stream
+  convenience functions still return row counts.
+
+## [0.9.0] - 2026-12-19
+
+### UTC microseconds and Parquet file metadata
 
 - Add `DataType::TimestampMicrosUtc`, `Values::TimestampMicrosUtc(Vec<i64>)` and row
   `Value::TimestampMicrosUtc(i64)`: already-resolved UTC microseconds with normal null/length
@@ -31,8 +42,10 @@ are recorded separately where available.
   timestamp schemas use `tablekit 0.9.0`. Dependency versions/features/checksums, Rust 1.88
   and the existing Chrono0543 exception are unchanged. No performance improvement is claimed.
 - [Contract and migration](docs/UTC-TIMESTAMPS-METADATA.md); final validation is recorded
-  there before release. Repository v0.9.0 tagging/publication remains a maintainer action.
+  there.
 
+
+## [0.8.1] - 2026-12-15
 
 ### Fixed
 
