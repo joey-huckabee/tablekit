@@ -7,8 +7,8 @@ before writing values.
 
 ## Built-in profiles
 
-Use `Profile::builtin()` for the default `cloudera-impala-hive-v1` profile or
-`Profile::lookup(id)` for exact, case-sensitive lookup. An unknown ID returns `None`.
+Use `Profile::builtin()` for the default `cloudera-impala-hive-v1`.
+`Profile::lookup(id)` also selects `iceberg-lakehouse-v1` and matches IDs exactly. An unknown ID returns `None`.
 `Profile::mapping(DataType)` exposes the SQL name and typed Parquet representation.
 It returns an error if a custom profile has no mapping for a requested type.
 
@@ -21,6 +21,34 @@ and returns the dialect's spelling. The SQL generator handles keywords and quoti
 Use `ParquetWriter::new_with_target` for a generic profile and its constructor options,
 or `write_file_with_target` for atomic file replacement. The existing writer constructors
 keep their signatures. The default file bytes follow [PARQUET.md](PARQUET.md).
+
+The Iceberg profile uses the `trino-iceberg` dialect and lowercase generated ASCII names.
+It leaves the catalog's length limit unset, so callers can pass a deployment limit in UTF-8
+bytes. It writes default Parquet field IDs starting at 1 in schema order. For an existing Iceberg
+table, supply its current field IDs in the file's schema order through
+`ParquetProfileOptions::with_field_ids`. An override must contain one unique positive ID
+per column in the inclusive range 1 to 2,147,483,447. Impala rejects overrides before
+writing a header.
+
+```rust
+use tablekit::DataType;
+use tablekit_profile::Profile;
+
+for (id, sql_name) in [
+    ("cloudera-impala-hive-v1", "SMALLINT"),
+    ("iceberg-lakehouse-v1", "INTEGER"),
+] {
+    let profile = Profile::lookup(id).ok_or("unknown target profile")?;
+    let reading = profile.mapping(DataType::U8)?;
+    let equipment = profile.mapping(DataType::Text)?;
+    assert_eq!(reading.sql_type(), sql_name);
+    let _schema = [("reading", reading.parquet()), ("equipment", equipment.parquet())];
+    let _dialect = profile.dialect().id();
+    let _max_bytes = profile.identifier_rules().max_bytes(None);
+    let _ids = profile.field_id_policy();
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
 
 ## Custom TOML
 

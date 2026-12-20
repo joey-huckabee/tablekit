@@ -21,7 +21,7 @@ flowchart LR
 | [tablekit](../crates/tablekit/src/lib.rs) | Typed columns, null masks, compact text buffers, batches and schemas; `Source`, `BatchWriter`, serial `copy` and atomic file helper | Extending a format-independent model or source/writer interface |
 | [tablekit-csv](../crates/tablekit-csv/src/lib.rs) | Batch/stream CSV, borrowed rows, guarded and unguarded cell writers, cell formats, quoting, numeric text and encoding | Changing CSV output consistently for all callers |
 | [tablekit-parquet](../crates/tablekit-parquet/src/lib.rs) | Explicit schemas, nulls, row groups, compression/dictionaries and lossless profile-supported coercions | Changing physical/logical Parquet encoding or writer buffering |
-| [tablekit-profile](../crates/tablekit-profile/src/lib.rs) | Strict TOML validation, SQL/Parquet mappings, templates and constrained record/partition declarations | Extending supported target policy or validating a mapping |
+| [tablekit-profile](../crates/tablekit-profile/src/lib.rs) | Built-in Impala and Iceberg mappings, identifier rules, opt-in custom TOML and caller-supplied template rendering | Extending supported target policy or validating a mapping |
 
 The table model has no external dependencies. Format-specific dependencies stay in the
 writer crates. The Parquet writer uses the column API, not the Arrow layer.
@@ -32,8 +32,7 @@ Applications read and interpret their input, choose column names and types, reso
 and supply batches or rows. Tablekit encodes the resulting table. Directory layouts,
 database registration, SQL statement generation and language bindings stay in applications.
 A SQL generator can reuse `tablekit-profile` mappings and templates; tablekit does not
-include a general SQL generator. The bundled profile has explicit compatibility restrictions,
-not arbitrary database or partition-schema support: see [PROFILES.md](PROFILES.md).
+include a general SQL generator. [PROFILES.md](PROFILES.md) documents the supported dialects and the custom-profile feature.
 
 There is no tablekit executable or Python package. Library examples and synthetic fixture
 scripts are development tools, not extra application interfaces.

@@ -72,3 +72,70 @@ fn v2_loader_accepts_only_generic_lossless_profiles() {
         assert!(TargetProfile::parse(&value).is_err());
     }
 }
+
+#[test]
+fn iceberg_names_and_identifier_rules_are_dialect_specific() {
+    use std::num::NonZeroUsize;
+    use tablekit_profile::{
+        FieldIdPolicy, ICEBERG_MAX_FIELD_ID, ParquetLogicalType, ParquetPhysicalType,
+    };
+
+    let profile = Profile::lookup("iceberg-lakehouse-v1").unwrap();
+    assert_eq!(profile.dialect().id(), "trino-iceberg");
+    assert_eq!(
+        profile.field_id_policy(),
+        FieldIdPolicy::Sequential {
+            max: ICEBERG_MAX_FIELD_ID
+        }
+    );
+    let rules = profile.identifier_rules();
+    assert_eq!(rules.max_bytes(None), None);
+    let limit = NonZeroUsize::new(3);
+    assert_eq!(rules.normalize_generated("AbC", limit).unwrap(), "abc");
+    assert_eq!(rules.collision_key("ABC"), rules.collision_key("abc"));
+    assert!(rules.normalize_generated("ABCD", limit).is_err());
+    assert!(rules.normalize_generated("_abc", None).is_err());
+    for (source, sql, physical, logical) in [
+        (
+            DataType::U8,
+            "INTEGER",
+            ParquetPhysicalType::Int32,
+            ParquetLogicalType::None,
+        ),
+        (
+            DataType::U16,
+            "INTEGER",
+            ParquetPhysicalType::Int32,
+            ParquetLogicalType::None,
+        ),
+        (
+            DataType::U32,
+            "BIGINT",
+            ParquetPhysicalType::Int64,
+            ParquetLogicalType::None,
+        ),
+        (
+            DataType::F32,
+            "REAL",
+            ParquetPhysicalType::Float,
+            ParquetLogicalType::None,
+        ),
+        (
+            DataType::Text,
+            "VARCHAR",
+            ParquetPhysicalType::ByteArray,
+            ParquetLogicalType::String,
+        ),
+        (
+            DataType::TimestampMicrosUtc,
+            "TIMESTAMP(6) WITH TIME ZONE",
+            ParquetPhysicalType::Int64,
+            ParquetLogicalType::TimestampMicrosUtc,
+        ),
+    ] {
+        let mapping = profile.mapping(source).unwrap();
+        assert_eq!(mapping.sql_type(), sql);
+        assert_eq!(mapping.parquet().physical(), physical);
+        assert_eq!(mapping.parquet().logical(), logical);
+    }
+}

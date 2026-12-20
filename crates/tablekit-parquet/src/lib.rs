@@ -46,6 +46,7 @@
 
 mod parallel;
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -517,10 +518,39 @@ fn field_ids(
 ) -> Result<Vec<Option<i32>>, TableError> {
     match (policy, supplied) {
         (FieldIdPolicy::Omit, None) => Ok(vec![None; count]),
+        (FieldIdPolicy::Sequential { max }, None) => {
+            let count = i32::try_from(count).map_err(|_| invalid_field_ids())?;
+            if count > max {
+                return Err(invalid_field_ids());
+            }
+            Ok((1..=count).map(Some).collect())
+        }
+        (FieldIdPolicy::Sequential { max }, Some(ids)) => {
+            if ids.len() != count {
+                return Err(invalid_field_ids());
+            }
+            let mut seen = HashSet::with_capacity(ids.len());
+            ids.iter()
+                .map(|&id| {
+                    if (1..=max).contains(&id) && seen.insert(id) {
+                        Ok(Some(id))
+                    } else {
+                        Err(invalid_field_ids())
+                    }
+                })
+                .collect()
+        }
         _ => Err(TableError::Format(
             "the target profile does not support explicit Parquet field IDs".into(),
         )),
     }
+}
+
+#[cold]
+fn invalid_field_ids() -> TableError {
+    TableError::Format(
+        "Parquet field IDs must cover the schema exactly and be unique and in range".into(),
+    )
 }
 
 #[cold]

@@ -3,7 +3,7 @@
 Tablekit is a Rust library for typed tables and consistent CSV and Parquet output.
 Build named columns with explicit types and missing values, then write a batch, stream
 batches, or format CSV rows into a reusable buffer. CSV defaults follow pandas on Windows;
-Parquet uses explicit, lossless type mappings compatible with the bundled Impala/Hive target.
+Parquet offers explicit, lossless mappings for Impala/Hive (default) and Iceberg.
 
 Use it for reporting and spreadsheet exports, converting records into columnar files, or
 sharing one output contract across multiple applications. Input parsing and interpretation
@@ -24,7 +24,7 @@ current compatibility restrictions.
 | `tablekit` | The table model: named, typed columns, missing values, batches; writing a file whole or not at all |
 | `tablekit-csv` | CSV, as pandas writes it by default ([docs/CSV-FORMAT.md](docs/CSV-FORMAT.md)) |
 | `tablekit-parquet` | Parquet, with Impala's types ([docs/PARQUET.md](docs/PARQUET.md)) |
-| `tablekit-profile` | Validated TOML shared by SQL generation and Parquet writing: types, SQL comments and schema policy ([docs/PROFILES.md](docs/PROFILES.md)) |
+| `tablekit-profile` | Shared SQL and Parquet mappings with opt-in custom TOML ([docs/PROFILES.md](docs/PROFILES.md)) |
 
 | Document | What it covers |
 |---|---|
@@ -37,8 +37,8 @@ current compatibility restrictions.
 
 ## Crate versions and compatibility
 
-The v0.10.0 workspace uses model/tablekit 0.7.0, `tablekit-csv` 0.8.0,
-`tablekit-profile` 0.7.0 and `tablekit-parquet` 0.10.0. Existing schemas retain the
+The v0.11.0 workspace uses model/tablekit 0.7.0, `tablekit-csv` 0.8.0,
+`tablekit-profile` 0.8.0 and `tablekit-parquet` 0.11.0. Existing schemas retain the
 `tablekit 0.8.0` Parquet byte-compatibility format marker, distinct from crate/repository
 versions. Timestamp schemas
 use `tablekit 0.9.0`. See [UTC timestamps and file metadata](docs/UTC-TIMESTAMPS-METADATA.md)

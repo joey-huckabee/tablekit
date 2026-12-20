@@ -12,6 +12,27 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+//! Both built-ins are available with default features.
+//!
+//! ```
+//! use tablekit::DataType;
+//! use tablekit_profile::Profile;
+//! for (id, reading_type) in [
+//!     ("cloudera-impala-hive-v1", "SMALLINT"),
+//!     ("iceberg-lakehouse-v1", "INTEGER"),
+//! ] {
+//!     let profile = Profile::lookup(id).ok_or("unknown target profile")?;
+//!     let reading = profile.mapping(DataType::U8)?;
+//!     let equipment = profile.mapping(DataType::Text)?;
+//!     assert_eq!(reading.sql_type(), reading_type);
+//!     let _schema = [("reading", reading.parquet()), ("equipment", equipment.parquet())];
+//!     let _rules = profile.identifier_rules();
+//!     let _dialect = profile.dialect().id();
+//!     let _ids = profile.field_id_policy();
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
 #![forbid(unsafe_code)]
 
 use std::borrow::Cow;
@@ -31,6 +52,8 @@ pub const BUILTIN_TOML: &str = include_str!("../profiles/cloudera-impala-hive-v1
 pub const BUILTIN_UINT64_TYPE: &str = DECIMAL.sql;
 /// Bundled identifier limit in UTF-8 bytes.
 pub const BUILTIN_MAX_IDENTIFIER: usize = 128;
+/// Largest field ID available to an Iceberg data column.
+pub const ICEBERG_MAX_FIELD_ID: i32 = 2_147_483_447;
 
 /// A profile, mapping or identifier error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +73,8 @@ impl std::error::Error for ProfileError {}
 pub enum SqlDialect {
     /// Impala and Hive compatibility settings.
     ImpalaHive,
+    /// Trino SQL over Iceberg.
+    TrinoIceberg,
 }
 
 impl SqlDialect {
@@ -58,6 +83,7 @@ impl SqlDialect {
     pub const fn id(self) -> &'static str {
         match self {
             Self::ImpalaHive => "impala-hive",
+            Self::TrinoIceberg => "trino-iceberg",
         }
     }
 }
@@ -99,6 +125,7 @@ impl IdentifierRules {
         let mut bytes = name.bytes();
         let valid_start = bytes.next().is_some_and(|c| match self.dialect {
             SqlDialect::ImpalaHive => c.is_ascii_alphabetic() || c == b'_',
+            SqlDialect::TrinoIceberg => c.is_ascii_alphabetic(),
         });
         if !valid_start
             || !bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
@@ -112,6 +139,7 @@ impl IdentifierRules {
         }
         Ok(match self.dialect {
             SqlDialect::ImpalaHive => name.into(),
+            SqlDialect::TrinoIceberg => self.collision_key(name),
         })
     }
 }
@@ -122,6 +150,11 @@ impl IdentifierRules {
 pub enum FieldIdPolicy {
     /// Omit IDs.
     Omit,
+    /// Default to sequential IDs starting at one, or accept a complete override.
+    Sequential {
+        /// Largest allowed ID.
+        max: i32,
+    },
 }
 
 /// Parquet physical representation.
@@ -305,6 +338,43 @@ static IMPALA: Profile = Profile {
     ]),
 };
 
+const ICEBERG_INT: ProfileMapping = mapping("INTEGER", P::Int32, L::None);
+const ICEBERG_LONG: ProfileMapping = mapping("BIGINT", P::Int64, L::None);
+
+static ICEBERG: Profile = Profile {
+    id: Cow::Borrowed("iceberg-lakehouse-v1"),
+    dialect: SqlDialect::TrinoIceberg,
+    identifiers: IdentifierRules {
+        dialect: SqlDialect::TrinoIceberg,
+        profile_limit: None,
+    },
+    field_ids: FieldIdPolicy::Sequential {
+        max: ICEBERG_MAX_FIELD_ID,
+    },
+    mappings: Cow::Borrowed(&[
+        (DataType::Bool, BOOLEAN),
+        (DataType::I8, ICEBERG_INT),
+        (DataType::I16, ICEBERG_INT),
+        (DataType::U8, ICEBERG_INT),
+        (DataType::U16, ICEBERG_INT),
+        (DataType::I32, ICEBERG_INT),
+        (DataType::I64, ICEBERG_LONG),
+        (DataType::U32, ICEBERG_LONG),
+        (DataType::U64, DECIMAL),
+        (DataType::F32, mapping("REAL", P::Float, L::None)),
+        (DataType::F64, DOUBLE),
+        (DataType::Text, mapping("VARCHAR", P::ByteArray, L::String)),
+        (
+            DataType::TimestampMicrosUtc,
+            mapping(
+                "TIMESTAMP(6) WITH TIME ZONE",
+                P::Int64,
+                L::TimestampMicrosUtc,
+            ),
+        ),
+    ]),
+};
+
 /// Application-independent storage and SQL dialect policy.
 #[derive(Clone, Debug)]
 pub struct Profile {
@@ -325,7 +395,9 @@ impl Profile {
     /// Finds a built-in by its exact, case-sensitive profile ID.
     #[must_use]
     pub fn lookup(id: &str) -> Option<&'static Self> {
-        (id == IMPALA.id()).then_some(&IMPALA)
+        [&IMPALA, &ICEBERG]
+            .into_iter()
+            .find(|profile| profile.id() == id)
     }
 
     /// Profile identity.
