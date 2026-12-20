@@ -125,6 +125,9 @@ impl Default for ParquetOptions {
 }
 
 /// Writes a table as Parquet in one or more batches, one row group per batch.
+///
+/// The writer can retain up to 4 MiB of conversion scratch capacity between writes.
+/// Active row-group staging, Parquet encoder memory, and file metadata are additional.
 pub struct ParquetWriter<W: Write + Send> {
     writer: SerializedFileWriter<W>,
     schema: Vec<Field>,
@@ -415,8 +418,7 @@ fn clear_scratch<T>(buffer: &mut Vec<T>) {
 
 /// Writes one column chunk with a definition level per row and dense present values.
 ///
-/// HOT PATH: per column, with a loop per value. Decimal values still allocate
-/// individual payloads because the Parquet value type requires ownership.
+/// HOT PATH: per column, with a loop per value.
 fn write_column(
     writer: &mut ColumnWriter<'_>,
     column: &Column,
@@ -493,11 +495,13 @@ fn write_column(
             primitive!(Int64ColumnWriter, int64, v, borrow);
         }
         Values::U32(v) => primitive!(Int64ColumnWriter, int64, v, i64::from),
-        Values::U64(v) => put!(
-            FixedLenByteArrayColumnWriter,
-            decimal,
-            present.map(|r| decimal(v[r]))
-        ),
+        Values::U64(v) => {
+            let values = &mut scratch.decimal;
+            let result = stage_decimal(v, present, values)
+                .and_then(|()| encode!(FixedLenByteArrayColumnWriter, values).map(|_| ()));
+            clear_scratch(values);
+            result?;
+        }
         Values::F32(v) => primitive!(FloatColumnWriter, float, v, borrow),
         Values::F64(v) => primitive!(DoubleColumnWriter, double, v, borrow),
         // Sharing the backing buffer cuts payload allocations and promotion of
@@ -568,13 +572,35 @@ fn stage_text(
     Ok(())
 }
 
-/// A `u64` as `DECIMAL(20,0)`: a big-endian two's-complement number in 9 bytes, the top one
-/// zero since the value is never negative.
-fn decimal(v: u64) -> FixedLenByteArray {
-    let mut bytes = Vec::with_capacity(9);
-    bytes.push(0);
-    bytes.extend_from_slice(&v.to_be_bytes());
-    FixedLenByteArray::from(bytes)
+/// HOT PATH: per decimal column. Pack the present values into one owned buffer.
+fn stage_decimal(
+    input: &[u64],
+    present: impl Iterator<Item = usize> + Clone,
+    values: &mut Vec<FixedLenByteArray>,
+) -> Result<(), TableError> {
+    // DECIMAL(20,0) uses big-endian two's complement with a zero high byte.
+    const WIDTH: usize = 9;
+    let size = present
+        .clone()
+        .count()
+        .checked_mul(WIDTH)
+        .ok_or_else(arena_error)?;
+    let mut payload = Vec::new();
+    payload.try_reserve_exact(size).map_err(|_| arena_error())?;
+    values
+        .try_reserve(size / WIDTH)
+        .map_err(|_| arena_error())?;
+    // HOT PATH: begin.
+    for row in present {
+        payload.push(0);
+        payload.extend_from_slice(&input[row].to_be_bytes());
+    }
+    let arena = ByteArray::from(payload);
+    for start in (0..size).step_by(WIDTH) {
+        values.push(FixedLenByteArray::from(arena.slice(start, WIDTH)));
+    }
+    // HOT PATH: end.
+    Ok(())
 }
 
 /// Writes `batch` to `out` as one row group. Returns the rows written.
@@ -693,4 +719,36 @@ pub fn write_source_file_with_profile<S: Source>(
     write_atomically(path, |out| {
         write_source_with_profile(out, source, options, profile)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_oversized_scratch_and_reuses_small_buffers() -> Result<(), TableError> {
+        let oversized = RETAINED_BYTES_PER_BUFFER / size_of::<i16>() + 1;
+        let large = Batch::new(vec![Column::new("n", Values::I8(vec![7; oversized]))])?;
+        let small = Batch::new(vec![Column::new("n", Values::I8(vec![7; 1024]))])?;
+        let mut writer =
+            ParquetWriter::new(std::io::sink(), large.schema(), &ParquetOptions::default())?;
+
+        writer.write(&large)?;
+        assert_eq!(writer.scratch.levels.capacity(), 0);
+        assert_eq!(writer.scratch.int32.capacity(), 0);
+
+        writer.write(&small)?;
+        let levels = writer.scratch.levels.as_ptr();
+        let int32 = writer.scratch.int32.as_ptr();
+        assert!(writer.scratch.levels.capacity() >= small.rows());
+        assert!(writer.scratch.int32.capacity() >= small.rows());
+        assert_eq!(writer.scratch.levels, []);
+        assert_eq!(writer.scratch.int32, []);
+
+        writer.write(&small)?;
+        assert_eq!(writer.scratch.levels.as_ptr(), levels);
+        assert_eq!(writer.scratch.int32.as_ptr(), int32);
+        assert_eq!(writer.finish()?, (oversized + 2 * small.rows()) as u64);
+        Ok(())
+    }
 }
