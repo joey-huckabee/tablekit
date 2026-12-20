@@ -12,48 +12,83 @@ specified once in [CSV-FORMAT.md](CSV-FORMAT.md) and [PARQUET.md](PARQUET.md).
 Applications keep responsibility for parsing, decoding and interpreting their input.
 Tablekit has no dependency on an application that uses it.
 
+## How source files and interfaces interact
+
+Arrows follow data from application input to the encoded output. Each crate box groups
+interfaces implemented in that crate's `src/lib.rs`.
+
 ```mermaid
-flowchart LR
-  APP["Application: read and interpret input"] --> B["Typed batches or borrowed rows"]
-  B --> CSV["CSV writer"]
-  B --> PQ["Parquet writer"]
-  PROFILE["Validated target profile"] --> PQ
-  PROFILE --> SQL["Application SQL generator"]
+flowchart TB
+  subgraph APP["Application"]
+    INPUT["Input files or records"] --> DECODE["Parse and interpret input"]
+  end
+
+  subgraph CORE["tablekit"]
+    BATCH["Batch<br/>Field, Column, Values"]
+    SOURCE["Source::schema<br/>Source::next_batch"]
+    COPY["copy<br/>BatchWriter::write_batch"]
+    SOURCE -->|supplies batches| COPY
+    COPY -->|forwards each batch| BATCH
+  end
+
+  subgraph CSV["tablekit-csv"]
+    CSV_BATCH["CsvWriter::write"]
+    CSV_ROW["CsvFormat::row<br/>RowWriter and UnguardedRowWriter"]
+  end
+
+  subgraph PARQUET["tablekit-parquet"]
+    SCHEMA["column_type"]
+    PQ_BATCH["ParquetWriter::write"]
+    SCHEMA -->|file schema| PQ_BATCH
+  end
+
+  TOML["Bundled profile TOML"]
+  PROFILE["tablekit-profile/src/lib.rs<br/>TargetProfile::mapping"]
+  BUFFER["Caller-owned CSV buffer"]
+  SINK["Write sink<br/>or a temporary file via write_atomically"]
+
+  DECODE -->|builds| BATCH
+  DECODE -->|implements| SOURCE
+  DECODE -->|passes borrowed values or writes cells| CSV_ROW
+  BATCH --> CSV_BATCH
+  BATCH --> PQ_BATCH
+  TOML -->|parsed and validated by| PROFILE
+  PROFILE -->|physical and logical types| SCHEMA
+  CSV_BATCH --> SINK
+  PQ_BATCH --> SINK
+  CSV_ROW --> BUFFER
 ```
 
-The SQL generator above is an integration point, not a SQL-generation service implemented
-by tablekit. Profiles expose validated type mappings and comment templates for callers.
+The application provides column names, types and missing-value information when it builds a
+`Batch`. Streaming helpers call `Source::schema` to open the writer, then `tablekit::copy`
+pulls each `Batch` through `Source::next_batch` and calls `BatchWriter::write_batch`.
+`CsvWriter` and `ParquetWriter` each delegate that trait method to their own `write` method.
+The helper finishes the writer after the source is exhausted.
 
 ## Crates and boundaries
 
-| Crate | Responsibility |
+| Source file | Responsibility |
 |---|---|
-| `tablekit` | Named, typed columns; missing values; batches and schemas; compact text storage; `Source`, `BatchWriter`, serial `copy`; atomic file helper. No external dependencies. |
-| `tablekit-csv` | Batch and streaming CSV, borrowed-row formatting, fixed-schema cell writers, quoting, numeric formats and line endings. |
-| `tablekit-parquet` | Parquet schemas and column encoding, lossless profile-supported coercions, row groups and compression controls. Uses the Parquet column API without Arrow. |
-| `tablekit-profile` | Validated TOML mappings, SQL comment templates and restricted record/partition declarations. See [PROFILES.md](PROFILES.md) for compatibility limits. |
+| [tablekit/src/lib.rs](../crates/tablekit/src/lib.rs) | Owns the shared table model, the streaming interfaces and the atomic file helper. |
+| [tablekit-csv/src/lib.rs](../crates/tablekit-csv/src/lib.rs) | Validates the schema, formats cells and emits CSV through batch and row APIs. |
+| [tablekit-csv/src/float.rs](../crates/tablekit-csv/src/float.rs) | Implements the finite float formatting helpers called by the CSV encoder. |
+| [tablekit-parquet/src/lib.rs](../crates/tablekit-parquet/src/lib.rs) | Builds the file schema from `Field`s and profile mappings, then encodes each batch as one row group. |
+| [tablekit-profile/src/lib.rs](../crates/tablekit-profile/src/lib.rs) | Loads and validates profiles. The Parquet writer uses the type mappings, and an application SQL generator can also use the SQL types and templates. See [PROFILES.md](PROFILES.md). |
+| [Bundled profile TOML](../crates/tablekit-profile/profiles/cloudera-impala-hive-v1.toml) | Supplies the default target mapping. [tablekit-profile/build.rs](../crates/tablekit-profile/build.rs) reads the same file at build time to generate the profile crate's compatibility constants. |
 
-```mermaid
-flowchart LR
-  CSV["tablekit-csv"] --> MODEL["tablekit"]
-  PARQUET["tablekit-parquet"] --> MODEL
-  PARQUET --> PROFILE["tablekit-profile"]
-  PROFILE --> MODEL
-```
+The model crate has no dependencies. The CSV writer uses the model. The Parquet writer uses
+the model and the profile crate, and the profile crate uses the model's `DataType`. The
+Parquet writer encodes through the Parquet column API. Application code owns input decoding,
+clock interpretation and SQL statement generation. The [workspace manifest](../Cargo.toml)
+forbids unsafe Rust, and the [CI checks](CI.md) validate the documented file formats with
+expected-file tests. See [AGENTS.md](../AGENTS.md) for the repository rules.
 
-There is no command-line application or Python package in this workspace. Applications can
-expose their own bindings without changing the output contract.
+## Where bytes go
 
-## An export, end to end
-
-1. The application interprets its input and constructs a `Batch` or implements `Source`.
-2. The writer checks the table's schema and encodes its values.
-3. A file helper writes beside the destination and renames only after success.
-
-`tablekit::copy` drives a `Source` into a `BatchWriter` serially, one batch in memory at a
-time. CSV and Parquet also expose `write_source` and `write_source_file` entry points.
-A raw `Write` sink is a stream: it cannot undo bytes already written after an I/O error.
-Use the file helpers when whole-file replacement is required.
+Both `write_file` and `write_source_file` use `tablekit::write_atomically`. It gives the
+writer a buffered temporary file, then drains the buffer, syncs the file and renames it
+after the writer finishes successfully. Callers using a raw `Write` sink are responsible for any bytes
+already delivered if an error occurs.
 
 ## Rows or batches
 

@@ -28,7 +28,7 @@ current compatibility restrictions.
 
 | Document | What it covers |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Why one library, where it sits, how an export runs, where concurrency will go, the decisions |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How source files and interfaces work together to write a table |
 | [docs/CSV-FORMAT.md](docs/CSV-FORMAT.md) | Every rule of the CSV output, its options, and where it differs from pandas |
 | [docs/PARQUET.md](docs/PARQUET.md) | The Parquet types and file layout, and column names for Impala |
 | [ROADMAP.md](ROADMAP.md) | What comes next |
