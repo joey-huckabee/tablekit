@@ -56,7 +56,7 @@ use parquet::file::properties::WriterProperties;
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::types::Type;
 use tablekit::{
-    Batch, BatchWriter, Column, Field, Source, TableError, Values, copy, unique_names,
+    Batch, BatchWriter, Column, Field, Source, TableError, Text, Values, copy, unique_names,
     write_atomically,
 };
 pub use tablekit_profile::{BUILTIN_TOML as DEFAULT_PARQUET_PROFILE, TargetProfile};
@@ -129,6 +129,7 @@ pub struct ParquetWriter<W: Write + Send> {
     writer: SerializedFileWriter<W>,
     schema: Vec<Field>,
     rows: u64,
+    dictionary: bool,
     scratch: Scratch,
 }
 
@@ -252,6 +253,7 @@ impl<W: Write + Send> ParquetWriter<W> {
             writer,
             schema,
             rows: 0,
+            dictionary: options.dictionary,
             scratch: Scratch::default(),
         })
     }
@@ -285,7 +287,7 @@ impl<W: Write + Send> ParquetWriter<W> {
             } else {
                 self.scratch.levels.resize(rows, 1);
             }
-            let result = write_column(chunk.untyped(), column, &mut self.scratch);
+            let result = write_column(chunk.untyped(), column, self.dictionary, &mut self.scratch);
             clear_scratch(&mut self.scratch.levels);
             result?;
             chunk.close().map_err(format_error)?;
@@ -413,11 +415,12 @@ fn clear_scratch<T>(buffer: &mut Vec<T>) {
 
 /// Writes one column chunk with a definition level per row and dense present values.
 ///
-/// HOT PATH: per column, with a loop per value. Text and decimal still allocate a
-/// payload per present value because the Parquet value types require ownership.
+/// HOT PATH: per column, with a loop per value. Decimal values still allocate
+/// individual payloads because the Parquet value type requires ownership.
 fn write_column(
     writer: &mut ColumnWriter<'_>,
     column: &Column,
+    dictionary: bool,
     scratch: &mut Scratch,
 ) -> Result<(), TableError> {
     let rows = column.values().len();
@@ -497,12 +500,71 @@ fn write_column(
         ),
         Values::F32(v) => primitive!(FloatColumnWriter, float, v, borrow),
         Values::F64(v) => primitive!(DoubleColumnWriter, double, v, borrow),
+        // Sharing the backing buffer cuts payload allocations and promotion of
+        // individual buffers when the dictionary retains values. Plain encoding
+        // keeps the cheaper gather observed for dictionary-disabled columns.
+        Values::Text(v) if dictionary => {
+            let values = &mut scratch.text;
+            let result = stage_text(v, present, values)
+                .and_then(|()| encode!(ByteArrayColumnWriter, values).map(|_| ()));
+            clear_scratch(values);
+            result?;
+        }
+        // The pinned encoder requires owned bytes. The plain path allocates one
+        // payload per nonempty value and reuses only the descriptor vector.
         Values::Text(v) => put!(
             ByteArrayColumnWriter,
             text,
             present.map(|r| ByteArray::from(v.get(r).unwrap_or_default().as_bytes().to_vec()))
         ),
     }
+    Ok(())
+}
+
+#[cold]
+fn arena_error() -> TableError {
+    TableError::Format("Unable to reserve Parquet value staging capacity".into())
+}
+
+/// HOT PATH: per text column. Parquet requires owned bytes, so copy the present strings
+/// once into a column-local allocation and share it among the value descriptors.
+fn stage_text(
+    text: &Text,
+    present: impl Iterator<Item = usize>,
+    values: &mut Vec<ByteArray>,
+) -> Result<(), TableError> {
+    let mut present = present.peekable();
+    if present.peek().is_none() {
+        return Ok(());
+    }
+    let mut strings = Vec::new();
+    strings
+        .try_reserve_exact(text.len())
+        .map_err(|_| arena_error())?;
+    let mut size = 0_usize;
+    // HOT PATH: begin.
+    for row in present {
+        let bytes = text.get(row).unwrap_or_default().as_bytes();
+        size = size.checked_add(bytes.len()).ok_or_else(arena_error)?;
+        strings.push(bytes);
+    }
+    let mut payload = Vec::new();
+    payload.try_reserve_exact(size).map_err(|_| arena_error())?;
+    values
+        .try_reserve(strings.len())
+        .map_err(|_| arena_error())?;
+    for bytes in &strings {
+        payload.extend_from_slice(bytes);
+    }
+    let arena = ByteArray::from(payload);
+    let mut start = 0;
+    for bytes in strings {
+        // The initial size check covers start + len. The same ordered strings were
+        // just copied whole, so each range also ends on a UTF-8 boundary.
+        values.push(arena.slice(start, bytes.len()));
+        start += bytes.len();
+    }
+    // HOT PATH: end.
     Ok(())
 }
 
