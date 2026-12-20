@@ -1,14 +1,14 @@
 # Parquet format
 
-The explicit type mapping is supplied by
-`crates/tablekit-profile/profiles/cloudera-impala-hive-v1.toml`, shared with the SQL generator
-through tablekit-profile. The bundled profile preserves the contract below. See [PROFILES.md](PROFILES.md) for validation, custom profiles and supported coercions.
-
 `tablekit-parquet` writes Parquet with explicit physical/logical types and nullability.
-The bundled mappings target Impala/Hive compatibility. Applications should verify their
-reader and database versions; the mappings are not certification for every deployment.
-Independent validation uses PyArrow; other Parquet readers must support the encodings and
-logical annotations selected in the file.
+`tablekit-profile` provides two built-in Rust mappings shared with caller SQL generators.
+Impala/Hive is the default, and Iceberg is selected explicitly. The bundled TOML file is
+a schema version 2 example for the optional parser. See [PROFILES.md](PROFILES.md#custom-toml).
+
+Release comparisons from v0.9.0 through v0.12.0 verify byte identity on 16 synthetic
+default-profile exports spanning both schemas, four codecs and both dictionary modes.
+PyArrow verifies readability. Readers must support the chosen encodings and annotations.
+The release evidence includes no Impala or Hive engine reads, including UTC timestamps.
 
 ## Types
 
@@ -44,7 +44,7 @@ the first always zero. `BIGINT` would turn values from 2^63 up negative.
 | Dictionary encoding | On (option `dictionary`); see below |
 | Data page size | `data_page_bytes`: approximate uncompressed limit, default 1048576; positive |
 | Encoder batch | `write_batch_rows`: values per internal encoder batch, default 1024; positive |
-| `created_by` | legacy byte-compatibility format marker `tablekit 0.8.0`; `tablekit 0.9.0` for timestamp schemas |
+| `created_by` | Frozen format marker `tablekit 0.8.0` for schemas without UTC timestamps, `tablekit 0.9.0` with them. Applies to both built-ins independent of crate version |
 | Partition columns | No extra capture columns in the file. Calling tools use the selected profile/order in directory names; see PROFILES.md. |
 
 `testdata/expected/parquet/schema.txt` is the schema a table of every type gives, as the
@@ -86,9 +86,16 @@ above describes the default Impala target. Iceberg writes these physical and log
 | TimestampMicrosUtc | INT64 with TIMESTAMP(MICROS, true) annotation |
 
 The Iceberg profile emits field IDs, starting at 1 in schema order by default.
-Supply explicit IDs matching an existing table's schema. The file writer emits
-data files. The application owns catalog registration and partition values.
-See [PROFILES.md](PROFILES.md) for the override validation and Trino dialect.
+Supply explicit IDs matching an existing table's schema. Tablekit checks exact name
+uniqueness and writes names verbatim. Apply `IdentifierRules::normalize_generated` or
+`collision_key` in the caller when preparing Trino names to catch collisions such as
+`A` and `a`. See [PROFILES.md](PROFILES.md) for override validation and the Trino dialect.
+
+Rust Parquet and PyArrow 26.0.1 verified synthetic data-file mappings, field IDs
+and values, including raw INT64 UTC microsecond endpoints. Tablekit emits OPTIONAL fields.
+The application owns catalog registration and partition values. The qualification did
+not exercise a catalog import, field-ID resolution after schema renames or reordering,
+required fields, or Trino timestamp range handling.
 
 ## Writer controls
 
@@ -98,28 +105,35 @@ Compression, dictionary encoding, data page size and encoder batch size belong t
 Gzip uses the Rust flate2 backend; Zstandard uses the zstd codec enabled in the Parquet
 crate. Defaults retain the previous writer settings and schema/value contract.
 
-The validated workspace lockfile uses zstd 0.13.4 and zstd-safe 7.4.0 for the 2026 Zstandard
-security fixes, with Parquet and the native codec unchanged. Consumers must update their own
-lockfiles; pinning tablekit alone does not constrain these transitive versions. See
+The validated [workspace lockfile](../Cargo.lock) uses `zstd 0.14.5`,
+`zstd-safe 8.4.0` and `zstd-sys 2.2.0+zstd.1.6.0`. Consumers must inspect and audit
+their own lockfiles. Pinning tablekit alone does not constrain these transitive versions. See
 [the dependency policy and application lockfile guidance](CI.md#zstandard-security-update-and-consumer-lockfiles).
 
 For incremental writes, `ParquetWriter::finish` writes the footer, flushes the sink
 and returns `(sink, rows)`. The convenience functions return the row count.
-The caller owns any additional persistence steps for a recovered sink.
+For atomic replacement, use a file convenience function or finish the writer inside
+`tablekit::write_atomically`. The caller owns any additional persistence steps for a
+recovered sink. Atomic replacement does not guarantee crash durability.
 
 `ParquetWriter::with_column_workers` selects an explicit positive worker limit.
 The default is one. Concurrent encoding takes up to that many columns at a time
 within one row group and appends the encoded chunks in schema order. Empty groups
 use the serial path. The parallel path retains the caller's input batch plus the
 current window of encoded chunks and workers' active scratch and codec state.
+Multiple workers can take longer and increase peak memory. In nine interleaved
+synthetic repetitions on Linux ARM64 with a counting sink, median uncompressed numeric
+write time was 13.24, 23.45 and 17.90 ms with 1, 2 and 4 workers. Median peak process RSS
+for the oversized workload was 45.81, 54.11 and 65.93 MiB at those same settings.
 The serial writer can retain up to 4 MiB of conversion scratch between batches.
 Parquet's footer and index metadata also accumulate during the file. A failed
 row-group write prevents the writer from finalizing the file.
 
 Page size is approximate: the encoder checks boundaries between internal batches, and
-an individual value can exceed the limit. Encoder batches are not row groups. Each call
-to `write_batch` still writes one row group; gathering batches to a target row-group size
-remains roadmap work. These storage settings never change the shared profile's types or
+an individual value can exceed the limit. Encoder batches are internal subdivisions.
+Each `ParquetWriter::write` call (or `BatchWriter::write_batch` through the trait) still
+writes one row group. Callers can size their batches before passing them to the writer.
+These storage settings never change the shared profile's types or
 coercions. Selecting a codec does not establish acceptance by a particular cluster version.
 
 Adding `data_page_bytes` and `write_batch_rows` extends the Rust options struct; callers
@@ -135,8 +149,8 @@ Use the same profile for the estimator and the writer.
 Each cell costs two bytes for its definition level. Present values add their physical
 width, with one byte for a boolean and a four-byte length plus UTF-8 bytes for text.
 Missing cells add no value bytes. Empty present text still costs its length prefix.
-This is a checked, deterministic uncompressed estimate. It does not predict compressed
-file size.
+This is a checked, deterministic estimate based on nominal uncompressed value
+representations. The estimate does not predict writer memory or compressed file size.
 
 - `Accepted` counts the row. Append it to the current batch.
 - `FlushBefore` leaves the estimate unchanged. Write the completed batch, call `reset`
@@ -150,11 +164,19 @@ Ordinary groups respect the estimate. Actual memory also includes caller-owned
 buffer capacity, conversion and codec scratch, and accumulated indexes and footer
 metadata. Existing writers keep one row group per batch, including empty batches.
 
+In seven synthetic repetitions using the Impala profile and a counting sink, a 32 KiB
+target split the 67,000-row text-heavy input from 17 to 324 groups. Median write time
+including batch construction rose from 12.48 to 21.58 ms, and bytes written grew from
+848,448 to 1,343,669. Median process RSS was 18.06 and 17.48 MiB respectively, with the
+same materialized input already resident. These measurements show the cost of that
+target on the test workload. They do not establish a memory benefit at practical targets
+or an improvement in downstream query performance.
+
 ## 0.8.0 dependency migration
 
-The 0.8.0 release candidate uses Parquet 60.2.0 and requires Rust 1.88. The model, column
-mappings and compression options above are retained. `created_by` is now `tablekit 0.8.0`
-(the Parquet writer crate version), replacing `tablekit 0.6.0`. Compression implementations
+The 0.8.0 migration pinned Parquet 60.2.0 and required Rust 1.88. It retained the model,
+column mappings and compression options and introduced the now-frozen
+`created_by` marker `tablekit 0.8.0`, replacing `tablekit 0.6.0`. Compression implementations
 can change encoded bytes without changing values; byte differences and independent readback
 are recorded in [PARQUET-080-VALIDATION.md](PARQUET-080-VALIDATION.md). CSV output is unchanged.
 
@@ -186,7 +208,7 @@ See [UTC-TIMESTAMPS-METADATA.md](UTC-TIMESTAMPS-METADATA.md) for migration, API 
 qualification. Old expected files are retained; the timestamp schema has its own new
 expected file in `testdata/expected/parquet/timestamp-micros-schema.txt`.
 
-The retained legacy `created_by` marker is deliberately distinct from the actual crate and
-repository versions. Existing 12-type custom profiles remain valid for existing schemas;
-without a timestamp mapping they refuse timestamp use explicitly before sink output. The
-fallible `TargetProfile::mapping` API does not insert a default mapping or reinterpret I64.
+A [version 2 custom profile](PROFILES.md#custom-toml) can supply the twelve legacy
+mappings without a timestamp mapping. A timestamp schema then returns an explicit
+error before sink output. `TargetProfile::mapping` requires an explicit mapping for
+the requested type.

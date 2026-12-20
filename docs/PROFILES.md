@@ -62,7 +62,9 @@ tablekit-parquet = { path = "../tablekit/crates/tablekit-parquet", features = ["
 ```
 
 The Parquet feature forwards to the profile crate. Default builds use static Rust mappings
-and include no serde or TOML dependency in the runtime or build graph. `BUILTIN_TOML`
+and include no serde or TOML dependency in the runtime or build graph. Cargo unifies
+features for a shared crate, so another dependency enabling `custom-profile` can
+enable it for the same profile crate in the consumer's build. `BUILTIN_TOML`
 and its Parquet reexport `DEFAULT_PARQUET_PROFILE` provide the schema version 2 example
 as text. They are available without the parser and are independent of built-in initialization.
 
@@ -77,7 +79,8 @@ Move database prefixes, path-flattening conventions, missing-version labels,
 header and comment templates, and record and partition declarations from a version 1
 profile into the consuming SQL generator's configuration. A project that needs a database
 prefix can define it there. The generic profile schema accepts only mapping and dialect
-policy. The legacy SQL settings accessors and bundled column constants have been removed.
+policy. See the [v0.11.0 migration](../CHANGELOG.md#0110) for the removed symbols and
+the version 1 to version 2 changes.
 `TargetProfile::builtin`, `mapping`, `named_mapping` and the profile-taking writer
 helpers continue to work. `TargetProfile::profile` exposes the generic view.
 

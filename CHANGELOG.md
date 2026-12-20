@@ -12,6 +12,16 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+### Fixed
+
+- Reserve an exclusive sibling temporary file for each atomic write. Failed or unwound
+  writers clean up their own staging file. Competing successful writes each replace the
+  target with a complete file. `temporary_path` still returns the legacy naming convention.
+- `CsvWriter` returns the original sink write error and rejects subsequent writes and
+  finish without touching the sink. Format errors and callback cancellation remain
+  recoverable.
+- Correct Parquet and profile documentation and add Markdown link and heading checks.
+
 ## [0.12.0]
 
 - Add `RowGroupSizer` and `RowDecision` for application-controlled row-group
@@ -37,11 +47,48 @@ are recorded separately where available.
 - Add `ParquetWriter::new_with_target`, `ParquetProfileOptions` and `write_file_with_target`.
   Iceberg uses sequential field IDs or a complete caller override. See
   [PROFILES.md](docs/PROFILES.md) for the default-feature example and stable mapping contract.
-- Custom TOML loading requires the non-default `custom-profile` feature. Version 2 profiles
-  contain generic mappings and dialect policy. Applications supply database prefixes,
-  templates, record columns and partition declarations through their own configuration.
 - `tablekit-profile` advances to 0.8.0 and `tablekit-parquet` to 0.11.0.
   Existing Impala output bytes remain unchanged.
+
+### Changed (breaking)
+
+- `TargetProfile::parse` and `TargetProfile::load` require the non-default
+  `custom-profile` feature on `tablekit-profile` or its forwarding
+  feature on `tablekit-parquet`.
+- The parser rejects `schema_version = 1`. Version 2 requires a nonempty `id` and
+  `dialect = "impala-hive"`. Move the optional identifier limit to top-level
+  `max_identifier_bytes` (1–128) and retain the existing type mapping tables.
+- Removed `TargetProfile::sql()`, `TargetProfile::select_partitions()`, `SqlProfile`,
+  `SqlColumn`, `CommentTemplates`, `BUILTIN_RECORD_COLUMNS` and
+  `BUILTIN_PARTITION_COLUMNS`. Move database prefixes, templates, record columns
+  and partition declarations to the consuming project's configuration.
+
+Version 1 application settings, with the mapping tables omitted:
+
+```toml
+schema_version = 1
+id = "example"
+
+[sql]
+database_prefix = "app_"
+max_identifier = 96
+```
+
+Version 2 Tablekit settings, with the same mapping tables omitted:
+
+```toml
+schema_version = 2
+id = "example"
+dialect = "impala-hive"
+max_identifier_bytes = 96
+```
+
+Enable parsing on the dependency you use. For a caller using the Parquet reexports:
+
+```toml
+[dependencies]
+tablekit-parquet = { path = "../tablekit/crates/tablekit-parquet", features = ["custom-profile"] }
+```
 
 ## [0.10.0]
 
