@@ -48,6 +48,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         metadata,
     )?;
     writer.write(&batch)?;
-    writer.finish()?;
+    let _ = writer.finish()?;
     Ok(())
 }

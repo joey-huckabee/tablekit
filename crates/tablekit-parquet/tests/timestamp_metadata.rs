@@ -122,7 +122,7 @@ fn original_and_empty_metadata_constructors_preserve_exact_footer_bytes() {
                 }
                 .unwrap();
                 writer.write(&batch).unwrap();
-                assert_eq!(writer.finish().unwrap(), 3);
+                assert_eq!(writer.finish().unwrap().1, 3);
                 let reader = SerializedFileReader::new(File::open(&file).unwrap()).unwrap();
                 assert_eq!(reader.metadata().file_metadata().key_value_metadata(), None);
                 assert_eq!(
@@ -176,7 +176,7 @@ fn metadata_preserves_every_string_pair_in_order_and_duplicates() {
         .unwrap();
         writer.write(&batch).unwrap();
         writer.write(&batch).unwrap();
-        writer.finish().unwrap();
+        let _ = writer.finish().unwrap();
         let reader = SerializedFileReader::new(File::open(&file).unwrap()).unwrap();
         let actual = reader
             .metadata()
