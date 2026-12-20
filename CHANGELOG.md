@@ -12,15 +12,34 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+## [0.12.1] - Prepared 2026-12-20
+
 ### Fixed
 
 - Reserve an exclusive sibling temporary file for each atomic write. Failed or unwound
   writers clean up their own staging file. Competing successful writes each replace the
   target with a complete file. `temporary_path` still returns the legacy naming convention.
+  A process killed before cleanup can leave a sibling named `.tablekit-<pid>-<counter>.tmp`,
+  or `_tablekit-<pid>-<counter>.tmp` if the target name begins with a dot. The numbers
+  identify the process and its staging counter. A target path with no file name returns
+  an I/O error with kind `InvalidInput`.
 - `CsvWriter` returns the original sink write error and rejects subsequent writes and
   finish without touching the sink. Format errors and callback cancellation remain
   recoverable.
 - Correct Parquet and profile documentation and add Markdown link and heading checks.
+
+### CSV qualification
+
+- Two series of 30 paired runs on Linux ARM64 with Rust 1.99.1 compared v0.12.0
+  with this writer on 300,000 invented rows, default options and an in-memory
+  sink. Each output was byte-identical. Median times in ms (base → patch)
+  were 28.81 → 29.63 and 28.74 → 29.16 for `write_row`, 23.82 → 23.85
+  and 23.82 → 23.85 for `write_row_with`, and 27.93 → 27.87 and
+  27.98 → 27.91 for `write` with one batch.
+- The median paired `write_row` changes were +1.83% and +0.89%, with observed
+  pair ranges of −2.57% to +4.16% and −2.64% to +4.18%. Both 95% bootstrap
+  intervals for the paired median included zero. The wall-time result for
+  that path is inconclusive. Callgrind instruction counts were unavailable.
 
 ## [0.12.0]
 

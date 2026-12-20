@@ -37,8 +37,8 @@ current compatibility restrictions.
 
 ## Crate versions and compatibility
 
-The v0.12.0 workspace uses model/tablekit 0.7.0, `tablekit-csv` 0.8.0,
-`tablekit-profile` 0.8.0 and `tablekit-parquet` 0.12.0. Parquet schemas without UTC
+The v0.12.1 workspace uses model/tablekit 0.7.1, `tablekit-csv` 0.8.1,
+`tablekit-profile` 0.8.0 and `tablekit-parquet` 0.12.1. Parquet schemas without UTC
 timestamps keep the frozen `tablekit 0.8.0` format marker. Schemas with UTC timestamps use
 `tablekit 0.9.0`. Both markers apply independently of the selected profile and crate version.
 See [UTC timestamps and file metadata](docs/UTC-TIMESTAMPS-METADATA.md)
