@@ -829,21 +829,32 @@ mod tests {
 
     #[test]
     fn finish_preserves_flush_errors() -> Result<(), TableError> {
-        struct FlushError;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct FlushError(Arc<AtomicBool>);
         impl Write for FlushError {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 Ok(bytes.len())
             }
 
             fn flush(&mut self) -> std::io::Result<()> {
-                Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+                if self.0.load(Ordering::Relaxed) {
+                    Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+                } else {
+                    Ok(())
+                }
             }
         }
 
         let batch = Batch::new(vec![Column::new("n", Values::I32(vec![1]))])?;
-        let mut writer =
-            ParquetWriter::new(FlushError, batch.schema(), &ParquetOptions::default())?;
+        let fail = Arc::new(AtomicBool::new(false));
+        let mut writer = ParquetWriter::new(
+            FlushError(Arc::clone(&fail)),
+            batch.schema(),
+            &ParquetOptions::default(),
+        )?;
         writer.write(&batch)?;
+        fail.store(true, Ordering::Relaxed);
         assert!(matches!(writer.finish(), Err(TableError::Io(error))
             if error.kind() == std::io::ErrorKind::BrokenPipe));
         Ok(())
