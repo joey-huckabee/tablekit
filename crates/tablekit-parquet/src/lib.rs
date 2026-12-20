@@ -424,20 +424,27 @@ fn write_column(
     let present = (0..rows).filter(|&r| column.is_present(r));
     let mismatch =
         || TableError::Format(format!("column {} has an unexpected writer", column.name()));
+    macro_rules! encode {
+        ($variant:ident, $values:expr) => {{
+            match writer {
+                ColumnWriter::$variant(w) => w
+                    .write_batch($values, Some(&scratch.levels), None)
+                    .map_err(format_error),
+                _ => Err(mismatch()),
+            }
+        }};
+    }
     macro_rules! put {
         ($variant:ident, $buffer:ident, $values:expr $(,)?) => {{
-            let ColumnWriter::$variant(w) = writer else {
-                return Err(mismatch());
-            };
             let values = &mut scratch.$buffer;
             values.extend($values);
-            let result = w.write_batch(values, Some(&scratch.levels), None);
+            let result = encode!($variant, values);
             clear_scratch(values);
-            result.map_err(format_error)?;
+            result?;
         }};
     }
     macro_rules! primitive {
-        ($variant:ident, $buffer:ident, $input:ident, $convert:expr) => {{
+        ($variant:ident, $buffer:ident, $input:ident, $convert:expr, $dense:expr) => {{
             if column.has_missing() {
                 put!(
                     $variant,
@@ -449,19 +456,38 @@ fn write_column(
                         .map(|(&value, _)| $convert(value))
                 );
             } else {
-                put!($variant, $buffer, $input.iter().copied().map($convert));
+                $dense;
             }
+        }};
+        ($variant:ident, $buffer:ident, $input:ident, borrow) => {{
+            // Both paths supply full definition levels and make one encoder call.
+            primitive!(
+                $variant,
+                $buffer,
+                $input,
+                std::convert::identity,
+                encode!($variant, $input)?
+            );
+        }};
+        ($variant:ident, $buffer:ident, $input:ident, $convert:expr) => {{
+            primitive!(
+                $variant,
+                $buffer,
+                $input,
+                $convert,
+                put!($variant, $buffer, $input.iter().copied().map($convert))
+            );
         }};
     }
     match column.values() {
-        Values::Bool(v) => primitive!(BoolColumnWriter, booleans, v, std::convert::identity),
+        Values::Bool(v) => primitive!(BoolColumnWriter, booleans, v, borrow),
         Values::I8(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
         Values::I16(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
-        Values::I32(v) => primitive!(Int32ColumnWriter, int32, v, std::convert::identity),
+        Values::I32(v) => primitive!(Int32ColumnWriter, int32, v, borrow),
         Values::U8(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
         Values::U16(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
         Values::I64(v) | Values::TimestampMicrosUtc(v) => {
-            primitive!(Int64ColumnWriter, int64, v, std::convert::identity);
+            primitive!(Int64ColumnWriter, int64, v, borrow);
         }
         Values::U32(v) => primitive!(Int64ColumnWriter, int64, v, i64::from),
         Values::U64(v) => put!(
@@ -469,8 +495,8 @@ fn write_column(
             decimal,
             present.map(|r| decimal(v[r]))
         ),
-        Values::F32(v) => primitive!(FloatColumnWriter, float, v, std::convert::identity),
-        Values::F64(v) => primitive!(DoubleColumnWriter, double, v, std::convert::identity),
+        Values::F32(v) => primitive!(FloatColumnWriter, float, v, borrow),
+        Values::F64(v) => primitive!(DoubleColumnWriter, double, v, borrow),
         Values::Text(v) => put!(
             ByteArrayColumnWriter,
             text,
