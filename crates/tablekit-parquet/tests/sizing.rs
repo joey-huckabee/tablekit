@@ -94,7 +94,7 @@ fn streamed_estimates_match_batch_totals_and_preserve_order() {
             .metadata()
             .row_groups()
             .iter()
-            .map(|group| group.num_rows())
+            .map(parquet::file::metadata::RowGroupMetaData::num_rows)
             .collect();
         assert_eq!(group_sizes, [2, 1, 1, 1]);
         let readings: Vec<_> = output
