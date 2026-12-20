@@ -56,7 +56,7 @@ use parquet::file::properties::WriterProperties;
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::types::Type;
 use tablekit::{
-    Batch, BatchWriter, Column, Field, Source, TableError, Values, copy, unique_names,
+    Batch, BatchWriter, Column, Field, Source, TableError, Text, Values, copy, unique_names,
     write_atomically,
 };
 pub use tablekit_profile::{BUILTIN_TOML as DEFAULT_PARQUET_PROFILE, TargetProfile};
@@ -125,10 +125,15 @@ impl Default for ParquetOptions {
 }
 
 /// Writes a table as Parquet in one or more batches, one row group per batch.
+///
+/// The writer can retain up to 4 MiB of conversion scratch capacity between writes.
+/// Active row-group staging, Parquet encoder memory, and file metadata are additional.
 pub struct ParquetWriter<W: Write + Send> {
     writer: SerializedFileWriter<W>,
     schema: Vec<Field>,
     rows: u64,
+    dictionary: bool,
+    scratch: Scratch,
 }
 
 impl<W: Write + Send> ParquetWriter<W> {
@@ -251,6 +256,8 @@ impl<W: Write + Send> ParquetWriter<W> {
             writer,
             schema,
             rows: 0,
+            dictionary: options.dictionary,
+            scratch: Scratch::default(),
         })
     }
 
@@ -275,7 +282,17 @@ impl<W: Write + Send> ParquetWriter<W> {
                     "fewer Parquet columns than table columns".into(),
                 ));
             };
-            write_column(chunk.untyped(), column)?;
+            let rows = column.values().len();
+            if column.has_missing() {
+                self.scratch
+                    .levels
+                    .extend((0..rows).map(|r| i16::from(column.is_present(r))));
+            } else {
+                self.scratch.levels.resize(rows, 1);
+            }
+            let result = write_column(chunk.untyped(), column, self.dictionary, &mut self.scratch);
+            clear_scratch(&mut self.scratch.levels);
+            result?;
             chunk.close().map_err(format_error)?;
         }
         group.close().map_err(format_error)?;
@@ -373,92 +390,217 @@ fn profile_error(error: tablekit_profile::ProfileError) -> TableError {
     TableError::Format(error.0)
 }
 
-/// Writes one column chunk: a definition level per row (1 present, 0 missing) and the
-/// present values, converted to the column's Parquet type.
+// Eight vectors can each retain 512 KiB (4 MiB total per writer). This keeps typical
+// row groups warm even for wider descriptors, while preventing an unusually large group
+// from pinning its staging capacity. The limit counts Vec capacity, in bytes.
+const RETAINED_BYTES_PER_BUFFER: usize = 512 * 1024;
+
+#[derive(Default)]
+struct Scratch {
+    levels: Vec<i16>,
+    booleans: Vec<bool>,
+    int32: Vec<i32>,
+    int64: Vec<i64>,
+    float: Vec<f32>,
+    double: Vec<f64>,
+    text: Vec<ByteArray>,
+    decimal: Vec<FixedLenByteArray>,
+}
+
+fn clear_scratch<T>(buffer: &mut Vec<T>) {
+    if buffer.capacity() > RETAINED_BYTES_PER_BUFFER / std::mem::size_of::<T>() {
+        *buffer = Vec::new();
+    } else {
+        // For text and decimal this drops every owned payload reference.
+        buffer.clear();
+    }
+}
+
+/// Writes one column chunk with a definition level per row and dense present values.
 ///
-/// HOT PATH: per column, with a loop per value. Each column's values are gathered into one
-/// vector, as the parquet crate's writer takes them. That writer also takes each text and
-/// decimal value as a buffer of its own, so those allocate once per value: its API offers no
-/// way to borrow them.
-fn write_column(writer: &mut ColumnWriter<'_>, column: &Column) -> Result<(), TableError> {
+/// HOT PATH: per column, with a loop per value.
+fn write_column(
+    writer: &mut ColumnWriter<'_>,
+    column: &Column,
+    dictionary: bool,
+    scratch: &mut Scratch,
+) -> Result<(), TableError> {
     let rows = column.values().len();
-    let levels: Vec<i16> = (0..rows).map(|r| i16::from(column.is_present(r))).collect();
-    let present = |r: &usize| column.is_present(*r);
+    let present = (0..rows).filter(|&r| column.is_present(r));
     let mismatch =
         || TableError::Format(format!("column {} has an unexpected writer", column.name()));
-    macro_rules! put {
+    macro_rules! encode {
         ($variant:ident, $values:expr) => {{
-            let ColumnWriter::$variant(w) = writer else {
-                return Err(mismatch());
-            };
-            let values: Vec<_> = $values;
-            w.write_batch(&values, Some(&levels), None)
-                .map_err(format_error)?;
+            match writer {
+                ColumnWriter::$variant(w) => w
+                    .write_batch($values, Some(&scratch.levels), None)
+                    .map_err(format_error),
+                _ => Err(mismatch()),
+            }
+        }};
+    }
+    macro_rules! put {
+        ($variant:ident, $buffer:ident, $values:expr $(,)?) => {{
+            let values = &mut scratch.$buffer;
+            values.extend($values);
+            let result = encode!($variant, values);
+            clear_scratch(values);
+            result?;
+        }};
+    }
+    macro_rules! primitive {
+        ($variant:ident, $buffer:ident, $input:ident, $convert:expr, $dense:expr) => {{
+            if column.has_missing() {
+                put!(
+                    $variant,
+                    $buffer,
+                    $input
+                        .iter()
+                        .zip(&scratch.levels)
+                        .filter(|&(_, &level)| level == 1)
+                        .map(|(&value, _)| $convert(value))
+                );
+            } else {
+                $dense;
+            }
+        }};
+        ($variant:ident, $buffer:ident, $input:ident, borrow) => {{
+            // Both paths supply full definition levels and make one encoder call.
+            primitive!(
+                $variant,
+                $buffer,
+                $input,
+                std::convert::identity,
+                encode!($variant, $input)?
+            );
+        }};
+        ($variant:ident, $buffer:ident, $input:ident, $convert:expr) => {{
+            primitive!(
+                $variant,
+                $buffer,
+                $input,
+                $convert,
+                put!($variant, $buffer, $input.iter().copied().map($convert))
+            );
         }};
     }
     match column.values() {
-        Values::Bool(v) => put!(
-            BoolColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
-        Values::I8(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| i32::from(v[r])).collect()
-        ),
-        Values::I16(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| i32::from(v[r])).collect()
-        ),
-        Values::I32(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
-        Values::U8(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| i32::from(v[r])).collect()
-        ),
-        Values::U16(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| i32::from(v[r])).collect()
-        ),
-        Values::I64(v) | Values::TimestampMicrosUtc(v) => put!(
-            Int64ColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
-        Values::U32(v) => put!(
-            Int64ColumnWriter,
-            (0..rows).filter(present).map(|r| i64::from(v[r])).collect()
-        ),
-        Values::U64(v) => put!(
-            FixedLenByteArrayColumnWriter,
-            (0..rows).filter(present).map(|r| decimal(v[r])).collect()
-        ),
-        Values::F32(v) => put!(
-            FloatColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
-        Values::F64(v) => put!(
-            DoubleColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
+        Values::Bool(v) => primitive!(BoolColumnWriter, booleans, v, borrow),
+        Values::I8(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
+        Values::I16(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
+        Values::I32(v) => primitive!(Int32ColumnWriter, int32, v, borrow),
+        Values::U8(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
+        Values::U16(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
+        Values::I64(v) | Values::TimestampMicrosUtc(v) => {
+            primitive!(Int64ColumnWriter, int64, v, borrow);
+        }
+        Values::U32(v) => primitive!(Int64ColumnWriter, int64, v, i64::from),
+        Values::U64(v) => {
+            let values = &mut scratch.decimal;
+            let result = stage_decimal(v, present, values)
+                .and_then(|()| encode!(FixedLenByteArrayColumnWriter, values).map(|_| ()));
+            clear_scratch(values);
+            result?;
+        }
+        Values::F32(v) => primitive!(FloatColumnWriter, float, v, borrow),
+        Values::F64(v) => primitive!(DoubleColumnWriter, double, v, borrow),
+        // Sharing the backing buffer cuts payload allocations and promotion of
+        // individual buffers when the dictionary retains values. Plain encoding
+        // keeps the cheaper gather observed for dictionary-disabled columns.
+        Values::Text(v) if dictionary => {
+            let values = &mut scratch.text;
+            let result = stage_text(v, present, values)
+                .and_then(|()| encode!(ByteArrayColumnWriter, values).map(|_| ()));
+            clear_scratch(values);
+            result?;
+        }
+        // The pinned encoder requires owned bytes. The plain path allocates one
+        // payload per nonempty value and reuses only the descriptor vector.
         Values::Text(v) => put!(
             ByteArrayColumnWriter,
-            (0..rows)
-                .filter(present)
-                .map(|r| ByteArray::from(v.get(r).unwrap_or_default().as_bytes().to_vec()))
-                .collect()
+            text,
+            present.map(|r| ByteArray::from(v.get(r).unwrap_or_default().as_bytes().to_vec()))
         ),
     }
     Ok(())
 }
 
-/// A `u64` as `DECIMAL(20,0)`: a big-endian two's-complement number in 9 bytes, the top one
-/// zero since the value is never negative.
-fn decimal(v: u64) -> FixedLenByteArray {
-    let mut bytes = Vec::with_capacity(9);
-    bytes.push(0);
-    bytes.extend_from_slice(&v.to_be_bytes());
-    FixedLenByteArray::from(bytes)
+#[cold]
+fn arena_error() -> TableError {
+    TableError::Format("Unable to reserve Parquet value staging capacity".into())
+}
+
+/// HOT PATH: per text column. Parquet requires owned bytes, so copy the present strings
+/// once into a column-local allocation and share it among the value descriptors.
+fn stage_text(
+    text: &Text,
+    present: impl Iterator<Item = usize>,
+    values: &mut Vec<ByteArray>,
+) -> Result<(), TableError> {
+    let mut present = present.peekable();
+    if present.peek().is_none() {
+        return Ok(());
+    }
+    let mut strings = Vec::new();
+    strings
+        .try_reserve_exact(text.len())
+        .map_err(|_| arena_error())?;
+    let mut size = 0_usize;
+    // HOT PATH: begin.
+    for row in present {
+        let bytes = text.get(row).unwrap_or_default().as_bytes();
+        size = size.checked_add(bytes.len()).ok_or_else(arena_error)?;
+        strings.push(bytes);
+    }
+    let mut payload = Vec::new();
+    payload.try_reserve_exact(size).map_err(|_| arena_error())?;
+    values
+        .try_reserve(strings.len())
+        .map_err(|_| arena_error())?;
+    for bytes in &strings {
+        payload.extend_from_slice(bytes);
+    }
+    let arena = ByteArray::from(payload);
+    let mut start = 0;
+    for bytes in strings {
+        // The initial size check covers start + len. The same ordered strings were
+        // just copied whole, so each range also ends on a UTF-8 boundary.
+        values.push(arena.slice(start, bytes.len()));
+        start += bytes.len();
+    }
+    // HOT PATH: end.
+    Ok(())
+}
+
+/// HOT PATH: per decimal column. Pack the present values into one owned buffer.
+fn stage_decimal(
+    input: &[u64],
+    present: impl Iterator<Item = usize> + Clone,
+    values: &mut Vec<FixedLenByteArray>,
+) -> Result<(), TableError> {
+    // DECIMAL(20,0) uses big-endian two's complement with a zero high byte.
+    const WIDTH: usize = 9;
+    let size = present
+        .clone()
+        .count()
+        .checked_mul(WIDTH)
+        .ok_or_else(arena_error)?;
+    let mut payload = Vec::new();
+    payload.try_reserve_exact(size).map_err(|_| arena_error())?;
+    values
+        .try_reserve(size / WIDTH)
+        .map_err(|_| arena_error())?;
+    // HOT PATH: begin.
+    for row in present {
+        payload.push(0);
+        payload.extend_from_slice(&input[row].to_be_bytes());
+    }
+    let arena = ByteArray::from(payload);
+    for start in (0..size).step_by(WIDTH) {
+        values.push(FixedLenByteArray::from(arena.slice(start, WIDTH)));
+    }
+    // HOT PATH: end.
+    Ok(())
 }
 
 /// Writes `batch` to `out` as one row group. Returns the rows written.
@@ -577,4 +719,36 @@ pub fn write_source_file_with_profile<S: Source>(
     write_atomically(path, |out| {
         write_source_with_profile(out, source, options, profile)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_oversized_scratch_and_reuses_small_buffers() -> Result<(), TableError> {
+        let oversized = RETAINED_BYTES_PER_BUFFER / size_of::<i16>() + 1;
+        let large = Batch::new(vec![Column::new("n", Values::I8(vec![7; oversized]))])?;
+        let small = Batch::new(vec![Column::new("n", Values::I8(vec![7; 1024]))])?;
+        let mut writer =
+            ParquetWriter::new(std::io::sink(), large.schema(), &ParquetOptions::default())?;
+
+        writer.write(&large)?;
+        assert_eq!(writer.scratch.levels.capacity(), 0);
+        assert_eq!(writer.scratch.int32.capacity(), 0);
+
+        writer.write(&small)?;
+        let levels = writer.scratch.levels.as_ptr();
+        let int32 = writer.scratch.int32.as_ptr();
+        assert!(writer.scratch.levels.capacity() >= small.rows());
+        assert!(writer.scratch.int32.capacity() >= small.rows());
+        assert_eq!(writer.scratch.levels, []);
+        assert_eq!(writer.scratch.int32, []);
+
+        writer.write(&small)?;
+        assert_eq!(writer.scratch.levels.as_ptr(), levels);
+        assert_eq!(writer.scratch.int32.as_ptr(), int32);
+        assert_eq!(writer.finish()?, (oversized + 2 * small.rows()) as u64);
+        Ok(())
+    }
 }
