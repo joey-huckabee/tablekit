@@ -1,6 +1,6 @@
 //! A source's own cancellation error must not publish a partial file.
 
-use tablekit::{Batch, Column, Field, Source, TableError, Values, temporary_path};
+use tablekit::{Batch, Column, Field, Source, TableError, Values};
 use tablekit_parquet::{ParquetOptions, write_source_file};
 
 #[derive(Debug)]
@@ -66,13 +66,13 @@ fn source_cancellation_preserves_target_and_removes_temporary_file() {
                 SourceError::Cancelled(other) => panic!("cancellation payload changed: {other}"),
             }
             assert_eq!(source.calls, if after_batch { 2 } else { 1 });
-            assert!(!temporary_path(&path).exists());
             if existing {
                 assert_eq!(std::fs::read(&path).unwrap(), b"previous complete output");
                 std::fs::remove_file(&path).unwrap();
             } else {
                 assert!(!path.exists());
             }
+            assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
         }
     }
     std::fs::remove_dir(&dir).unwrap();

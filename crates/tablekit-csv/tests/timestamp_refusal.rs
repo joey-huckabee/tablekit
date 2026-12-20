@@ -51,7 +51,10 @@ fn all_csv_entry_points_refuse_timestamps_without_output() {
     refused(write_source_file(&path, &mut TimestampSource, &options));
     assert_eq!(std::fs::read(&path).unwrap(), b"existing target");
     assert_eq!(std::fs::read(&tmp).unwrap(), b"existing temporary sentinel");
-    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(tmp).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 #[test]
