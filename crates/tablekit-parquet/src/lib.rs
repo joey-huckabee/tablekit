@@ -129,6 +129,7 @@ pub struct ParquetWriter<W: Write + Send> {
     writer: SerializedFileWriter<W>,
     schema: Vec<Field>,
     rows: u64,
+    scratch: Scratch,
 }
 
 impl<W: Write + Send> ParquetWriter<W> {
@@ -251,6 +252,7 @@ impl<W: Write + Send> ParquetWriter<W> {
             writer,
             schema,
             rows: 0,
+            scratch: Scratch::default(),
         })
     }
 
@@ -275,7 +277,17 @@ impl<W: Write + Send> ParquetWriter<W> {
                     "fewer Parquet columns than table columns".into(),
                 ));
             };
-            write_column(chunk.untyped(), column)?;
+            let rows = column.values().len();
+            if column.has_missing() {
+                self.scratch
+                    .levels
+                    .extend((0..rows).map(|r| i16::from(column.is_present(r))));
+            } else {
+                self.scratch.levels.resize(rows, 1);
+            }
+            let result = write_column(chunk.untyped(), column, &mut self.scratch);
+            clear_scratch(&mut self.scratch.levels);
+            result?;
             chunk.close().map_err(format_error)?;
         }
         group.close().map_err(format_error)?;
@@ -373,80 +385,96 @@ fn profile_error(error: tablekit_profile::ProfileError) -> TableError {
     TableError::Format(error.0)
 }
 
-/// Writes one column chunk: a definition level per row (1 present, 0 missing) and the
-/// present values, converted to the column's Parquet type.
+// Eight vectors can each retain 512 KiB (4 MiB total per writer). This keeps typical
+// row groups warm even for wider descriptors, while preventing an unusually large group
+// from pinning its staging capacity. The limit counts Vec capacity, in bytes.
+const RETAINED_BYTES_PER_BUFFER: usize = 512 * 1024;
+
+#[derive(Default)]
+struct Scratch {
+    levels: Vec<i16>,
+    booleans: Vec<bool>,
+    int32: Vec<i32>,
+    int64: Vec<i64>,
+    float: Vec<f32>,
+    double: Vec<f64>,
+    text: Vec<ByteArray>,
+    decimal: Vec<FixedLenByteArray>,
+}
+
+fn clear_scratch<T>(buffer: &mut Vec<T>) {
+    if buffer.capacity() > RETAINED_BYTES_PER_BUFFER / std::mem::size_of::<T>() {
+        *buffer = Vec::new();
+    } else {
+        // For text and decimal this drops every owned payload reference.
+        buffer.clear();
+    }
+}
+
+/// Writes one column chunk with a definition level per row and dense present values.
 ///
-/// HOT PATH: per column, with a loop per value. Each column's values are gathered into one
-/// vector, as the parquet crate's writer takes them. That writer also takes each text and
-/// decimal value as a buffer of its own, so those allocate once per value: its API offers no
-/// way to borrow them.
-fn write_column(writer: &mut ColumnWriter<'_>, column: &Column) -> Result<(), TableError> {
+/// HOT PATH: per column, with a loop per value. Text and decimal still allocate a
+/// payload per present value because the Parquet value types require ownership.
+fn write_column(
+    writer: &mut ColumnWriter<'_>,
+    column: &Column,
+    scratch: &mut Scratch,
+) -> Result<(), TableError> {
     let rows = column.values().len();
-    let levels: Vec<i16> = (0..rows).map(|r| i16::from(column.is_present(r))).collect();
-    let present = |r: &usize| column.is_present(*r);
+    let present = (0..rows).filter(|&r| column.is_present(r));
     let mismatch =
         || TableError::Format(format!("column {} has an unexpected writer", column.name()));
     macro_rules! put {
-        ($variant:ident, $values:expr) => {{
+        ($variant:ident, $buffer:ident, $values:expr $(,)?) => {{
             let ColumnWriter::$variant(w) = writer else {
                 return Err(mismatch());
             };
-            let values: Vec<_> = $values;
-            w.write_batch(&values, Some(&levels), None)
-                .map_err(format_error)?;
+            let values = &mut scratch.$buffer;
+            values.extend($values);
+            let result = w.write_batch(values, Some(&scratch.levels), None);
+            clear_scratch(values);
+            result.map_err(format_error)?;
+        }};
+    }
+    macro_rules! primitive {
+        ($variant:ident, $buffer:ident, $input:ident, $convert:expr) => {{
+            if column.has_missing() {
+                put!(
+                    $variant,
+                    $buffer,
+                    $input
+                        .iter()
+                        .zip(&scratch.levels)
+                        .filter(|&(_, &level)| level == 1)
+                        .map(|(&value, _)| $convert(value))
+                );
+            } else {
+                put!($variant, $buffer, $input.iter().copied().map($convert));
+            }
         }};
     }
     match column.values() {
-        Values::Bool(v) => put!(
-            BoolColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
-        Values::I8(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| i32::from(v[r])).collect()
-        ),
-        Values::I16(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| i32::from(v[r])).collect()
-        ),
-        Values::I32(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
-        Values::U8(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| i32::from(v[r])).collect()
-        ),
-        Values::U16(v) => put!(
-            Int32ColumnWriter,
-            (0..rows).filter(present).map(|r| i32::from(v[r])).collect()
-        ),
-        Values::I64(v) | Values::TimestampMicrosUtc(v) => put!(
-            Int64ColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
-        Values::U32(v) => put!(
-            Int64ColumnWriter,
-            (0..rows).filter(present).map(|r| i64::from(v[r])).collect()
-        ),
+        Values::Bool(v) => primitive!(BoolColumnWriter, booleans, v, std::convert::identity),
+        Values::I8(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
+        Values::I16(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
+        Values::I32(v) => primitive!(Int32ColumnWriter, int32, v, std::convert::identity),
+        Values::U8(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
+        Values::U16(v) => primitive!(Int32ColumnWriter, int32, v, i32::from),
+        Values::I64(v) | Values::TimestampMicrosUtc(v) => {
+            primitive!(Int64ColumnWriter, int64, v, std::convert::identity);
+        }
+        Values::U32(v) => primitive!(Int64ColumnWriter, int64, v, i64::from),
         Values::U64(v) => put!(
             FixedLenByteArrayColumnWriter,
-            (0..rows).filter(present).map(|r| decimal(v[r])).collect()
+            decimal,
+            present.map(|r| decimal(v[r]))
         ),
-        Values::F32(v) => put!(
-            FloatColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
-        Values::F64(v) => put!(
-            DoubleColumnWriter,
-            (0..rows).filter(present).map(|r| v[r]).collect()
-        ),
+        Values::F32(v) => primitive!(FloatColumnWriter, float, v, std::convert::identity),
+        Values::F64(v) => primitive!(DoubleColumnWriter, double, v, std::convert::identity),
         Values::Text(v) => put!(
             ByteArrayColumnWriter,
-            (0..rows)
-                .filter(present)
-                .map(|r| ByteArray::from(v.get(r).unwrap_or_default().as_bytes().to_vec()))
-                .collect()
+            text,
+            present.map(|r| ByteArray::from(v.get(r).unwrap_or_default().as_bytes().to_vec()))
         ),
     }
     Ok(())
