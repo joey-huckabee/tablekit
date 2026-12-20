@@ -12,6 +12,16 @@ are recorded separately where available.
 
 ## [Unreleased]
 
+## [0.12.0]
+
+- Add `RowGroupSizer` and `RowDecision` for application-controlled row-group
+  cuts before appending a row. The uncompressed estimate accounts for the
+  selected profile's physical widths, definition levels and present text bytes.
+- The sizer supports an optional row cap and reports oversized singleton rows.
+  Existing writer calls still form one row group per batch. The Parquet crate
+  advances to 0.12.0.
+- See [PARQUET.md](docs/PARQUET.md) for the sizing API and its memory limits.
+
 ## [0.11.0]
 
 - Add `Profile::builtin`, `Profile::lookup`, `Profile::mapping`, `Profile::dialect`,
